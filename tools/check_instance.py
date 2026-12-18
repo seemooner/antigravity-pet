@@ -25,7 +25,7 @@ def close(log):
     def visit(hwnd, _):
         owner = ctypes.c_ulong()
         user.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(owner))
-        if owner.value == pid and user.IsWindowVisible(ctypes.c_void_p(hwnd)):
+        if owner.value == pid:
             title = ctypes.create_unicode_buffer(128)
             user.GetWindowTextW(ctypes.c_void_p(hwnd),title,128)
             if title.value.startswith("Antigravity 猫娘桌宠 V"):

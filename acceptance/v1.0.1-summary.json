@@ -1,0 +1,33 @@
+{
+  "version": "1.0.1-local",
+  "package_sha256": "32C8399B0945BC5942B47D654459D6C33EA54F7C2AB5D2BDF30900ADAB85A8AF",
+  "package_bytes": 276201616,
+  "verified_files": 833,
+  "archive_entries": 840,
+  "signature": "NotSigned",
+  "tracks": 20,
+  "frames": 2462,
+  "previous_v100_package_sha256": "34892E35792C328E23F7E5A06CC62497F0B3FD8E812DC82989A013D8F634C068",
+  "regression_tests_passed": 198,
+  "bailong_sqlite_import_dryrun": {
+    "source_rows": 22595,
+    "source_snapshots": 5338,
+    "candidate_snapshots": 2238,
+    "skipped_rows": 0,
+    "idempotent_second_run_added": 0
+  },
+  "checks": {
+    "verify_self_test": "passed",
+    "verify_fixtures_7_rejections": "passed",
+    "lifecycle_v100_to_v101_rollback": "passed",
+    "login_ui_isolated": "passed",
+    "single_instance_live": "passed",
+    "frozen_live_ag_cli": {
+      "status": "fresh",
+      "cli_version": "1.5.32",
+      "elapsed_ms": 6735,
+      "groups": 2,
+      "windows": 4
+    }
+  }
+}

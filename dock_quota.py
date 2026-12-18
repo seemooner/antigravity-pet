@@ -170,7 +170,7 @@ class DockQuota:
         side = self.pet.dock.side
         margin = round(self.pet.width() * 0.41)
         x = margin if side == "left" else self.pet.width() - margin - self.badge.width()
-        position = self.pet.pos() + QPoint(x, 26)
+        position = self.pet.pos() + QPoint(x, round(self.pet.height() * 26 / 256))
         if self.badge.pos() != position:
             self.badge.move(position)
         if not self.badge.isVisible():

@@ -14,8 +14,8 @@ function Assert-Rejection($reason) {
     }
     throw "Expected rejection $reason"
 }
-Set-Content "$root/VERSION.txt" '0.9.0-local' -Encoding ascii
-Set-Content "$app/build.json" '{"version":"0.9.0-local"}' -Encoding ascii
+Set-Content "$root/VERSION.txt" '1.0.1-local' -Encoding ascii
+Set-Content "$app/build.json" '{"version":"1.0.1-local"}' -Encoding ascii
 foreach ($item in 'Manage.ps1','AntigravityPet.exe','assets/index.json','assets/frames.bin','assets/pose-transitions.json') {
     Set-Content "$app/$item" 'fixture' -Encoding ascii
 }
@@ -32,9 +32,9 @@ Assert-Rejection 'Invalid manifest entry*'
 Write-Inventory ($manifest+@(@{file='../outside';sha256=$manifest[0].sha256}))
 Assert-Rejection 'Invalid manifest entry*'
 Write-Inventory $manifest
-Set-Content "$root/VERSION.txt" '0.8.0-local' -Encoding ascii
+Set-Content "$root/VERSION.txt" '1.0.0-local' -Encoding ascii
 Assert-Rejection 'Build version mismatch*'
-Set-Content "$root/VERSION.txt" '0.9.0-local' -Encoding ascii
+Set-Content "$root/VERSION.txt" '1.0.1-local' -Encoding ascii
 Set-Content "$root/Manage.ps1" 'modified'
 Assert-Rejection 'Manager mismatch*'
 Copy-Item "$app/Manage.ps1" "$root/Manage.ps1" -Force

@@ -166,6 +166,29 @@ class Pet(QWidget):
         if not self.closing and self.isVisible():
             self.timer.start(0)
 
+    def set_pet_size(self, size):
+        if size not in (256, 320) or (self.width(), self.height()) == (size, size):
+            return
+        old_center = self.geometry().center()
+        self.composite = None
+        self.setFixedSize(size, size)
+        if self.dock and self.dock_screen:
+            area = self.dock_screen.availableGeometry()
+            x = area.left() if self.dock.side == "left" else area.right() - size + 1
+            y = max(area.top(), min(self.y(), area.bottom() - size + 1))
+            self.move(x, y)
+            if self._quota_ui and self._quota_ui.badge.isVisible():
+                self._quota_ui.anchor()
+        else:
+            screen = self.screen() or QApplication.primaryScreen()
+            area = screen.availableGeometry()
+            x = max(area.left(), min(old_center.x() - size // 2, area.right() - size + 1))
+            y = max(area.top(), min(old_center.y() - size // 2, area.bottom() - size + 1))
+            self.move(x, y)
+        if self._quota_ui and self._quota_ui.detail.isVisible():
+            self._quota_ui.position_detail()
+        self.update()
+
     def showEvent(self, event):
         if self.action == "idle":
             self.track_started = time.perf_counter()
@@ -708,14 +731,18 @@ def main():
                  history_path=args.quota_history, preferences=Preferences(args.preferences))
     if args.playback_report:
         widget.ambient_enabled = False
+        if widget.controls:
+            widget.controls.fullscreen_timer.stop()
         from playback_check import run
         return run(widget, args.playback_report)
     if args.startup_report:
         widget.startup_report = args.startup_report
+        if widget.controls:
+            widget.controls.fullscreen_timer.stop()
         widget.setAttribute(Qt.WA_ShowWithoutActivating)
         widget.setWindowFlag(Qt.WindowDoesNotAcceptFocus)
     app.setQuitOnLastWindowClosed(widget.controls.tray is None)
-    widget.move(app.primaryScreen().availableGeometry().center() - QPoint(128, 128))
+    widget.move(app.primaryScreen().availableGeometry().center() - QPoint(widget.width() // 2, widget.height() // 2))
     if not args.startup_report and widget.controls.preferences.options.start_hidden and widget.controls.tray:
         widget.timer.stop()
     else:

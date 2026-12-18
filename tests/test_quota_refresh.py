@@ -43,11 +43,21 @@ class RefreshTests(unittest.TestCase):
             client = QuotaClient(None, history_path=Path(folder) / "isolated.json",
                                  executable=sys.executable)
             try:
-                self.assertEqual(client.retry.interval(), 60000)
+                self.assertEqual(QuotaClient.RETRY_DELAYS_MS, (30_000, 60_000, 120_000))
+                self.assertEqual(client.retry.interval(), 30_000)
                 with patch.object(client, "_launch"):
                     client.refresh()
                     client._finish("read_failed")
                     self.assertTrue(client.retry.isActive())
+                    self.assertEqual(client.retry.interval(), 30_000)
+                    client._retry_once()
+                    client._finish("read_failed")
+                    self.assertTrue(client.retry.isActive())
+                    self.assertEqual(client.retry.interval(), 60_000)
+                    client._retry_once()
+                    client._finish("read_failed")
+                    self.assertTrue(client.retry.isActive())
+                    self.assertEqual(client.retry.interval(), 120_000)
                     client._retry_once()
                     client._finish("read_failed")
                     self.assertFalse(client.retry.isActive())
@@ -55,6 +65,7 @@ class RefreshTests(unittest.TestCase):
                     client.refresh()
                     client._finish("timeout")
                     self.assertTrue(client.retry.isActive())
+                    self.assertEqual(client.retry.interval(), 30_000)
             finally:
                 client.close()
             self.assertFalse(client.retry.isActive())

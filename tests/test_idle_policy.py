@@ -25,3 +25,21 @@ class TestIdle(TestCase):
         policy.reset()
         self.assertEqual(policy.sample(16010, 4000, "right", self.tracks), "gaze_right")
         self.assertIsNone(policy.sample(32010, 4000, "left", set()))
+
+    def test_activity_levels_adjust_cadence_and_variety(self):
+        full_tracks = {"blink", "ear_twitch", "stretch", "yawn", "gaze_left", "gaze_right"}
+        quiet = IdlePolicy(lambda a, b: a, activity="quiet")
+        self.assertEqual(quiet.due, 5)
+        self.assertIsNone(quiet.sample(16005, 4000, None, full_tracks))
+        self.assertEqual(quiet.sample(20005, 4000, None, full_tracks), "blink")
+
+        lively = IdlePolicy(lambda a, b: b, activity="lively")
+        self.assertEqual(lively.due, 2)
+        self.assertEqual(lively.sample(8005, 4000, "right", full_tracks), "gaze_right")
+
+        lively.set_activity("standard")
+        self.assertEqual(lively.activity, "standard")
+        self.assertEqual(lively.due, 4)
+
+        with self.assertRaises(ValueError):
+            IdlePolicy(activity="invalid")

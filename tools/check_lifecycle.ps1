@@ -1,5 +1,5 @@
 ﻿[CmdletBinding()]
-param([Parameter(Mandatory)] [string]$Package, [Parameter(Mandatory)] [string]$Root, [ValidateSet('0.7.1-local','0.7.3-local','0.7.4-local','0.8.0-local')] [string]$OldVersion='0.8.0-local')
+param([Parameter(Mandatory)] [string]$Package, [Parameter(Mandatory)] [string]$Root, [ValidateSet('0.7.1-local','0.7.3-local','0.7.4-local','0.8.0-local','0.9.0-local','1.0.0-local')] [string]$OldVersion='1.0.0-local')
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath $Root).Path
 $out=(Resolve-Path (Join-Path $PSScriptRoot '../out')).Path
@@ -8,7 +8,7 @@ $pkg=(Resolve-Path $Package).Path
 $manage=Join-Path $pkg 'Manage.ps1'
 $installer=Join-Path $pkg 'Install.ps1'
 $old=$OldVersion
-$new='0.9.0-local'
+$new='1.0.1-local'
 function Assert-PetState([string]$active,[string]$startup,[int]$count) {
     $s=& $manage -InstallRoot $root
     if (!$s.Isolated -or $s.Active -ne $active -or $s.Startup -ne $startup -or $s.Installed.Count -ne $count) {

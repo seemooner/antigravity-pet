@@ -155,20 +155,11 @@ def _encode_snapshot(snapshot):
     }
 
 
-def append_snapshot(path: HistoryPath, snapshot: QuotaSnapshot, *, seed=()) -> bool:
-    """Atomically save one snapshot; return False for an exact semantic duplicate."""
-    if not isinstance(snapshot, QuotaSnapshot):
-        raise ValueError("Expected a QuotaSnapshot")
-    path = Path(path)
-    history = read_history(path) if path.exists() else seed
-    identity = _identity(snapshot)
-    if any(_identity(previous) == identity for previous in history):
-        return False
-    ordered = sorted((*history, snapshot), key=_capture_in_utc)
-    document = {"version": _VERSION, "snapshots": [_encode_snapshot(item) for item in ordered]}
-
+def _write_history(path: Path, snapshots) -> None:
+    document = {"version": _VERSION, "snapshots": [_encode_snapshot(item) for item in snapshots]}
     temporary_path = None
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=path.parent,
                                 prefix=f".{path.name}.", suffix=".tmp", delete=False) as file:
             temporary_path = Path(file.name)
@@ -182,7 +173,40 @@ def append_snapshot(path: HistoryPath, snapshot: QuotaSnapshot, *, seed=()) -> b
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
+
+
+def append_snapshot(path: HistoryPath, snapshot: QuotaSnapshot, *, seed=()) -> bool:
+    """Atomically save one snapshot; return False for an exact semantic duplicate."""
+    if not isinstance(snapshot, QuotaSnapshot):
+        raise ValueError("Expected a QuotaSnapshot")
+    path = Path(path)
+    history = read_history(path) if path.exists() else seed
+    identity = _identity(snapshot)
+    if any(_identity(previous) == identity for previous in history):
+        return False
+    ordered = sorted((*history, snapshot), key=_capture_in_utc)
+    _write_history(path, ordered)
     return True
+
+
+def merge_snapshots(path: HistoryPath, snapshots, *, seed=()) -> int:
+    """Atomically merge deduplicated snapshots into path; return number newly added."""
+    path = Path(path)
+    history = read_history(path) if path.exists() else seed
+    seen = {_identity(previous) for previous in history}
+    added = []
+    for snapshot in snapshots:
+        if not isinstance(snapshot, QuotaSnapshot):
+            raise ValueError("Expected a QuotaSnapshot")
+        identity = _identity(snapshot)
+        if identity not in seen:
+            seen.add(identity)
+            added.append(snapshot)
+    if not added:
+        return 0
+    ordered = sorted((*history, *added), key=_capture_in_utc)
+    _write_history(path, ordered)
+    return len(added)
 
 
 def record_refresh(path: HistoryPath, state: QuotaState, *, refresh_succeeded: bool, seed=()) -> bool:

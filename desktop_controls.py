@@ -5,14 +5,17 @@ import subprocess
 import login_start
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
                                QFormLayout, QGroupBox, QLabel, QMenu, QPushButton, QSystemTrayIcon,
                                QVBoxLayout)
 
-from pet_preferences import REFRESH_MINUTES
-from preferences_import import preview_preferences
+from fullscreen_yield import FullscreenYieldController, is_pet_monitor_fullscreen
+from legacy_history_import import import_bailong_history, preview_bailong_history
+from pet_preferences import ACTIVITY_LEVELS, PET_SIZES, REFRESH_MINUTES
+from preferences_import import adapt_legacy_settings, preview_preferences
+from quota_history import read_history
 from star_card_style import card_style, tray_icon
 
 
@@ -27,11 +30,18 @@ class SettingsDialog(QDialog):
         self.controls = controls
         self.setWindowTitle("猫娘桌宠设置")
         self.setMinimumWidth(338)
+        self.pet_size = QComboBox()
+        for size, label in zip(PET_SIZES, ("标准 (256px)", "大尺寸 (320px)")):
+            self.pet_size.addItem(label, size)
+        self.activity = QComboBox()
+        for level, label in zip(ACTIVITY_LEVELS, ("安静", "标准", "活泼")):
+            self.activity.addItem(label, level)
         self.theme = QComboBox()
         self.theme.addItem("夜紫", "dark")
         self.theme.addItem("浅薰衣草", "light")
         self.top = QCheckBox("角色保持置顶")
         self.peek = QCheckBox("贴边时随机探头")
+        self.fullscreen_yield = QCheckBox("全屏应用时自动让位")
         self.refresh = QComboBox()
         for minutes in REFRESH_MINUTES:
             self.refresh.addItem(f"每 {minutes} 分钟" if minutes else "仅手动", minutes)
@@ -40,14 +50,24 @@ class SettingsDialog(QDialog):
         self.error = QLabel()
         import_button = QPushButton("导入设置预览")
         import_button.clicked.connect(self.choose_import)
+        history_import_button = QPushButton("导入旧版额度历史")
+        history_import_button.setEnabled(controls.pet.quota_client is not None)
+        history_import_button.clicked.connect(self.choose_history_import)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setText("保存")
         buttons.button(QDialogButtonBox.Cancel).setText("取消")
         buttons.accepted.connect(self.commit)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
-        layout.addWidget(self.section("角色与桌面", (("星盘配色", self.theme), ("", self.top), ("", self.peek))))
-        layout.addWidget(self.section("AG 与数据", (("额度刷新", self.refresh),)))
+        layout.addWidget(self.section("角色与桌面", (
+            ("角色尺寸", self.pet_size),
+            ("待机活跃", self.activity),
+            ("星盘配色", self.theme),
+            ("", self.top),
+            ("", self.peek),
+            ("", self.fullscreen_yield),
+        )))
+        layout.addWidget(self.section("AG 与数据", (("额度刷新", self.refresh), ("", history_import_button))))
         layout.addWidget(self.section("系统", (("", self.autostart), ("", self.hidden))))
         layout.addWidget(import_button)
         layout.addWidget(self.error)
@@ -68,9 +88,12 @@ class SettingsDialog(QDialog):
     def open_current(self):
         options = self.controls.preferences.options
         self.setStyleSheet(card_style(options.theme))
+        self.pet_size.setCurrentIndex(max(0, self.pet_size.findData(options.pet_size)))
+        self.activity.setCurrentIndex(max(0, self.activity.findData(options.activity)))
         self.theme.setCurrentIndex(self.theme.findData(options.theme))
         self.top.setChecked(options.always_on_top)
         self.peek.setChecked(options.random_peek)
+        self.fullscreen_yield.setChecked(options.fullscreen_yield)
         self.refresh.setCurrentIndex(self.refresh.findData(options.refresh_minutes))
         self.installed = login_start.managed_executable()
         self.autostart.setEnabled(bool(self.installed))
@@ -90,7 +113,9 @@ class SettingsDialog(QDialog):
 
     def commit(self):
         options = replace(self.controls.preferences.options, theme=self.theme.currentData(),
+                          pet_size=self.pet_size.currentData(), activity=self.activity.currentData(),
                           always_on_top=self.top.isChecked(), random_peek=self.peek.isChecked(),
+                          fullscreen_yield=self.fullscreen_yield.isChecked(),
                           refresh_minutes=self.refresh.currentData(), start_hidden=self.hidden.isChecked())
         try:
             if self.installed and self.autostart.isChecked() != login_start.enabled(self.installed):
@@ -119,7 +144,16 @@ class SettingsDialog(QDialog):
         except (OSError, ValueError):
             self.error.setText("无法读取设置文件")
             return
-        self.open_import_preview(old).exec()
+        group_text = None
+        sibling = Path(path).parent / "dual-mode" / "quota-group.txt"
+        try:
+            if sibling.is_file() and not sibling.is_symlink():
+                with sibling.open("rb") as stream:
+                    group_text = stream.read(256).decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            group_text = None
+        adapted, _ = adapt_legacy_settings(old, quota_group_text=group_text)
+        self.open_import_preview(adapted).exec()
 
     def open_import_preview(self, old):
         current = self.controls.preferences.options
@@ -173,6 +207,62 @@ class SettingsDialog(QDialog):
         apply.clicked.connect(commit_preview)
         return dialog
 
+    def choose_history_import(self):
+        client = self.controls.pet.quota_client
+        if client is None:
+            return
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择旧版额度数据库", "", "SQLite 数据库 (*.sqlite3 *.db)",
+        )
+        if not path:
+            return
+        try:
+            preview = preview_bailong_history(Path(path), client.history_path)
+        except (OSError, ValueError) as exc:
+            self.error.setText(f"无法读取旧版额度数据库：{exc}")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("导入旧版额度历史预览")
+        dialog.setMinimumWidth(360)
+        dialog.setStyleSheet(card_style(self.controls.preferences.options.theme))
+        layout = QVBoxLayout(dialog)
+        lines = (
+            f"读取 AG 记录：{preview.source_rows} 行（{preview.source_snapshots} 个时刻）",
+            f"去重压缩候选：{preview.candidate_snapshots} 条",
+            f"新增：{preview.new_snapshots} 条 · 已有重复：{preview.duplicate_snapshots} 条",
+            f"跳过异常行：{preview.skipped_rows} 行",
+            f"包含模型组：{', '.join(preview.groups) or '无'}",
+            f"时间范围：{preview.earliest or '—'} 至 {preview.latest or '—'}",
+        )
+        for text in lines:
+            label = QLabel(text)
+            label.setTextFormat(Qt.PlainText)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        buttons = QDialogButtonBox(QDialogButtonBox.Apply | QDialogButtonBox.Cancel)
+        apply = buttons.button(QDialogButtonBox.Apply)
+        apply.setText("导入到历史记录")
+        apply.setEnabled(preview.new_snapshots > 0)
+        buttons.button(QDialogButtonBox.Cancel).setText("取消")
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+
+        def commit_history():
+            try:
+                import_bailong_history(Path(path), client.history_path)
+                client.history = read_history(client.history_path)
+                client.history_error = ""
+            except (OSError, ValueError) as exc:
+                self.error.setText(f"导入旧版额度历史失败：{exc}")
+                dialog.reject()
+                return
+            if self.controls.pet._quota_ui is not None:
+                self.controls.pet.quota_ui.update_readings()
+            dialog.accept()
+
+        apply.clicked.connect(commit_history)
+        dialog.exec()
+
 
 class DesktopControls:
     def __init__(self, pet, preferences):
@@ -183,6 +273,14 @@ class DesktopControls:
         self._settings = None
         self.chat = None
         self.tokens = None
+        self.fullscreen_controller = FullscreenYieldController(
+            enabled=preferences.options.fullscreen_yield,
+            user_hidden=preferences.options.start_hidden,
+        )
+        self._fullscreen_probe = is_pet_monitor_fullscreen
+        self.fullscreen_timer = QTimer(pet)
+        self.fullscreen_timer.setInterval(1500)
+        self.fullscreen_timer.timeout.connect(self.poll_fullscreen)
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(tray_icon(), pet)
             self.tray.setToolTip(pet.windowTitle())
@@ -210,6 +308,8 @@ class DesktopControls:
     def apply_options(self):
         pet = self.pet
         options = self.preferences.options
+        pet.set_pet_size(options.pet_size)
+        pet.idle_policy.set_activity(options.activity)
         was_visible = pet.isVisible()
         if bool(pet.windowFlags() & Qt.WindowStaysOnTopHint) != options.always_on_top:
             if pet.dock:
@@ -228,17 +328,48 @@ class DesktopControls:
                 periodic.start(options.refresh_minutes * 60_000)
         if pet.dock:
             pet.wake()
-        pet.note("preferences", theme=options.theme, random_peek=options.random_peek,
+        yield_action = self.fullscreen_controller.set_enabled(options.fullscreen_yield)
+        if yield_action == "show" and not pet.closing:
+            self.reveal()
+        if options.fullscreen_yield and not pet.closing:
+            self.fullscreen_timer.start()
+        else:
+            self.fullscreen_timer.stop()
+        pet.note("preferences", theme=options.theme, pet_size=options.pet_size, activity=options.activity,
+                 random_peek=options.random_peek, fullscreen_yield=options.fullscreen_yield,
                  refresh_minutes=options.refresh_minutes, always_on_top=options.always_on_top,
                  start_hidden=options.start_hidden)
 
+    def poll_fullscreen(self):
+        pet = self.pet
+        if pet.closing or pet.gesture is not None or self.fullscreen_controller.user_hidden:
+            return
+        if not pet.isVisible() and not self.fullscreen_controller.yielded:
+            return
+        full = bool(self._fullscreen_probe(int(pet.winId())))
+        action = self.fullscreen_controller.update(full, busy_dragging=pet.gesture is not None)
+        if action == "hide":
+            pet.finish_gesture()
+            pet.drop_target = None
+            pet.clear_dock()
+            if pet._quota_ui is not None:
+                pet.quota_ui.hide()
+            pet.timer.stop()
+            pet.hide()
+            pet.note("fullscreen_yield", yielded=True)
+        elif action == "show":
+            self.reveal()
+            pet.note("fullscreen_yield", yielded=False)
+
     def reveal(self):
+        self.fullscreen_controller.set_user_hidden(False)
         self.pet.show()
         self.pet.wake()
         self.pet.raise_()
 
     def toggle_visibility(self):
         if self.pet.isVisible():
+            self.fullscreen_controller.set_user_hidden(True)
             self.pet.finish_gesture()
             self.pet.drop_target = None
             self.pet.clear_dock()
@@ -284,6 +415,7 @@ class DesktopControls:
                 self.reveal()
 
     def close(self):
+        self.fullscreen_timer.stop()
         if self.tokens is not None:
             self.tokens.close()
         if self.chat is not None:

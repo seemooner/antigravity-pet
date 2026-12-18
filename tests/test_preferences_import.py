@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 
-from preferences_import import preview_preferences
+from preferences_import import adapt_legacy_settings, preview_preferences
 
 
 class PreferencesPreviewTests(unittest.TestCase):
@@ -171,6 +171,56 @@ class PreferencesPreviewTests(unittest.TestCase):
                 "quota_group": ("Claude/GPT", "unavailable"),
             },
         )
+
+    def test_adapt_legacy_bailong_settings_maps_surface_on_top_and_group_without_reading_secrets(self):
+        class SecretGuardedLegacy(Mapping):
+            def __init__(self, surface: str):
+                self._data = {
+                    "schema": 2,
+                    "on_top": True,
+                    "theme": "bailong",
+                    "theme_surface": surface,
+                    "edge_docking": True,
+                    "token_chart_range": "SECRET_DO_NOT_READ",
+                }
+
+            def __iter__(self):
+                return iter(self._data)
+
+            def __len__(self):
+                return len(self._data)
+
+            def __getitem__(self, key):
+                if key in ("schema", "edge_docking", "token_chart_range"):
+                    raise AssertionError(f"unexpected lookup of {key}")
+                return self._data[key]
+
+        adapted_light, is_legacy = adapt_legacy_settings(
+            SecretGuardedLegacy("#fcfafc"),
+            quota_group_text=" Gemini Models \n",
+        )
+        self.assertTrue(is_legacy)
+        preview_light = preview_preferences(adapted_light, self.current, ("Gemini Models", "Claude/GPT"))
+        self.assertEqual(preview_light.fields["theme"].suggested_value, "light")
+        self.assertIsNone(preview_light.fields["theme"].fallback_reason)
+        self.assertIs(preview_light.fields["always_on_top"].suggested_value, True)
+        self.assertIsNone(preview_light.fields["always_on_top"].fallback_reason)
+        self.assertEqual(preview_light.fields["quota_group"].suggested_value, "Gemini Models")
+        self.assertIsNone(preview_light.fields["quota_group"].fallback_reason)
+        self.assertNotIn("on_top", preview_light.unknown_keys)
+        self.assertIn("token_chart_range", preview_light.unknown_keys)
+
+        adapted_dark, is_legacy_dark = adapt_legacy_settings(SecretGuardedLegacy("#201c32"))
+        self.assertTrue(is_legacy_dark)
+        preview_dark = preview_preferences(adapted_dark, self.current, self.groups)
+        self.assertEqual(preview_dark.fields["theme"].suggested_value, "dark")
+        self.assertIsNone(preview_dark.fields["theme"].fallback_reason)
+
+    def test_adapt_legacy_settings_passes_through_canonical_mapping_unchanged(self):
+        canonical = {"theme": "light", "refresh_minutes": 10}
+        adapted, is_legacy = adapt_legacy_settings(canonical, quota_group_text="Gemini")
+        self.assertFalse(is_legacy)
+        self.assertIs(adapted, canonical)
 
 
 if __name__ == "__main__":

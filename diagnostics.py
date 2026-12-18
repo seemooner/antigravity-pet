@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 
-VERSION = "0.9.0-local"
+VERSION = "1.0.1-local"
 FROZEN = getattr(sys, "frozen", False)
 MANIFEST = Path(sys.executable).with_name("build.json")
 if FROZEN:

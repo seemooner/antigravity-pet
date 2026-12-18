@@ -30,7 +30,7 @@ class NoticeTests(unittest.TestCase):
             assets = Path(directory)
             for name in ("frames.bin", "index.json", "pose-transitions.json"):
                 (assets / name).touch()
-            data = snapshot(assets, "0.9.0-local")
+            data = snapshot(assets, "1.0.1-local")
             for key in ("packaging/qt-6.9.2/NOTICE.md", "packaging/CHARACTER.md",
                         "tools/sign_candidate.ps1", "packaging/qt-6.9.2/LGPL-3.0-only.txt"):
                 self.assertIn(key, data["sources"])

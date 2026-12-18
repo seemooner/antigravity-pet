@@ -13,7 +13,7 @@ from pet_v01 import Pet
 
 root=Path(sys.argv[1]).resolve()
 assert root.is_relative_to(Path("out").resolve())
-exe=root/"0.9.0-local"/"AntigravityPet.exe"
+exe=root/"1.0.1-local"/"AntigravityPet.exe"
 assert login_start.points_to(root/"AntigravityPet.lnk",exe)
 link=root/"TestStartup.lnk"
 assert not link.exists()

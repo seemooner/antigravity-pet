@@ -22,20 +22,36 @@ def usage_arguments(version):
 def failure_kind(raw):
     """Map CLI hints to constants. Never copy command output to logs or UI."""
     text = raw.lower()
-    if any(marker in text for marker in (b"not logged in", b"unauthenticated", b"login required",
-                                        b"invalid_grant", b"401 unauthorized")):
+    if any(marker in text for marker in (
+            b"not logged in", b"unauthenticated", b"login required",
+            b"invalid_grant", b"401 unauthorized",
+            b"token expired", b"please sign in", b"please log in")):
         return "signed_out"
-    if any(marker in text for marker in (b"network is unreachable", b"connection refused",
+    if any(marker in text for marker in (
+            b"network is unreachable", b"connection refused",
             b"connection reset", b"no such host", b"i/o timeout", b"getaddrinfo failed",
-            b"network is down", b"failed to connect", b"temporary failure in name resolution")):
+            b"network is down", b"failed to connect", b"temporary failure in name resolution",
+            b"dial tcp", b"proxyconnect", b"connectex", b"context deadline exceeded",
+            b"tls handshake timeout", b"unexpected eof", b"no route to host",
+            b"wsaconnrefused", b"wsahost_not_found", b"actively refused",
+            b"unreachable network", b"name or service not known")):
         return "offline"
     return "read_failed"
 
 
+def _classify_output(stderr_bytes, stdout_bytes):
+    kind = failure_kind(stderr_bytes)
+    if kind != "read_failed":
+        return kind
+    return failure_kind(stdout_bytes[:8192])
+
+
 class QuotaClient(QObject):
     changed = Signal()
+    RETRY_DELAYS_MS = (30_000, 60_000, 120_000)
 
-    def __init__(self, parent, *, executable=None, timeout_ms=20_000, history_path=None):
+    def __init__(self, parent, *, executable=None, timeout_ms=30_000, version_timeout_ms=10_000,
+                 retry_delays_ms=None, history_path=None):
         super().__init__(parent)
         self._override = executable
         self.executable = executable
@@ -54,6 +70,13 @@ class QuotaClient(QObject):
         self.version = None
         self.stage = None
         self.timed_out = False
+        self.started = 0.0
+        self.stage_started = 0.0
+        self._usage_timeout_ms = timeout_ms
+        self._version_timeout_ms = min(version_timeout_ms, timeout_ms)
+        self._retry_delays = tuple(retry_delays_ms) if retry_delays_ms is not None else self.RETRY_DELAYS_MS
+        self._retry_index = 0
+        self._retry_interval_set = self._retry_delays[0] if self._retry_delays else 60_000
         self.work = QTemporaryDir()
         self.process = QProcess(self)
         self.process.setWorkingDirectory(self.work.path())
@@ -63,11 +86,11 @@ class QuotaClient(QObject):
         self.process.errorOccurred.connect(self._error)
         self.deadline = QTimer(self)
         self.deadline.setSingleShot(True)
-        self.deadline.setInterval(timeout_ms)
+        self.deadline.setInterval(self._usage_timeout_ms)
         self.deadline.timeout.connect(self._timeout)
         self.retry = QTimer(self)
         self.retry.setSingleShot(True)
-        self.retry.setInterval(60_000)
+        self.retry.setInterval(self._retry_interval_set)
         self.retry.timeout.connect(self._retry_once)
         self.periodic = QTimer(self)
         self.periodic.setInterval(300_000)
@@ -79,16 +102,22 @@ class QuotaClient(QObject):
         return self.stage is not None
 
     def _retry_once(self):
-        self.refresh(allow_retry=False)
+        next_index = self._retry_index + 1
+        self.refresh(allow_retry=next_index < len(self._retry_delays), _retry_index=next_index)
 
-    def refresh(self, *, allow_retry=True):
+    def refresh(self, *, allow_retry=True, _retry_index=0):
         if self.busy:
             return False
         self.retry.stop()
+        self._retry_index = _retry_index
         self.allow_retry = allow_retry
         self.version = None
         self.started = time.monotonic()
-        self.diagnostic = {"attempt": "initial" if allow_retry else "retry"}
+        self.stage_started = self.started
+        self.diagnostic = {
+            "attempt": "initial" if _retry_index == 0 else "retry",
+            "retry_index": _retry_index,
+        }
         self.executable = self._override or shutil.which("agy.exe") or shutil.which("agy")
         if not self.executable:
             self._finish("unavailable", "cli_missing")
@@ -106,8 +135,10 @@ class QuotaClient(QObject):
     def _launch(self, stage, program, args):
         self._stderr.clear()
         self.stage = stage
+        self.stage_started = time.monotonic()
         self.timed_out = False
         self.changed.emit()
+        self.deadline.setInterval(self._version_timeout_ms if stage == "version" else self._usage_timeout_ms)
         self.deadline.start()
         self.process.start(program, args)
 
@@ -134,7 +165,7 @@ class QuotaClient(QObject):
     def _finished(self, code, exit_status):
         stdout = bytes(self.process.readAllStandardOutput())
         self._drain_error()
-        kind = failure_kind(self._stderr or stdout[:8192])
+        kind = _classify_output(bytes(self._stderr), stdout)
         self._stderr.clear()
         if not self.busy:
             return
@@ -194,14 +225,24 @@ class QuotaClient(QObject):
             self.history_error = "历史写入失败"
 
     def _finish(self, status, reason=None):
+        now = time.monotonic()
         self.diagnostic.update(stage=self.stage or "prepare", reason=reason or status,
-                               elapsed_ms=round((time.monotonic()-self.started)*1000))
+                               elapsed_ms=round((now - self.started) * 1000),
+                               stage_elapsed_ms=round((now - self.stage_started) * 1000))
         self.deadline.stop()
         self.stage = None
         self.state.status = status
-        if self.allow_retry and self.periodic.isActive() and status in (
-                "timeout", "read_failed", "unsupported_response", "offline", "unavailable"):
+        if status == "fresh":
+            self._retry_index = 0
+        if (self.allow_retry and self.periodic.isActive()
+                and self._retry_index < len(self._retry_delays)
+                and status in ("timeout", "read_failed", "unsupported_response", "offline", "unavailable")):
+            delay = self._retry_delays[self._retry_index]
+            if self.retry.interval() == self._retry_interval_set:
+                self.retry.setInterval(delay)
+            self._retry_interval_set = delay
             self.retry.start()
+            self.diagnostic["retry_delay_ms"] = self.retry.interval()
         self.diagnostic["retry_scheduled"] = self.retry.isActive()
         self.changed.emit()
 

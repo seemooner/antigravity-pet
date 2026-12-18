@@ -2,10 +2,12 @@
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+import re
 from typing import Literal
 
 
 _FIELDS = ("theme", "always_on_top", "random_peek", "refresh_minutes", "quota_group")
+_HEX_COLOR = re.compile(r"^#([0-9a-fA-F]{6})$")
 _BOOL_TEXT = {"true": True, "false": False, "1": True, "0": False}
 _REFRESH_MINUTES = (0, 5, 10, 15, 30)
 _REFRESH_TEXT = {str(value): value for value in _REFRESH_MINUTES}
@@ -71,3 +73,48 @@ def preview_preferences(
 
     unknown_keys = tuple(sorted(name for name in old if name not in _FIELDS))
     return PreferencesPreview(fields, unknown_keys)
+
+
+def adapt_legacy_settings(
+    raw: Mapping[str, object],
+    *,
+    quota_group_text: str | None = None,
+) -> tuple[Mapping[str, object], bool]:
+    """Adapt Bailong settings-ag.json schema for read-only migration preview without reading unmapped values."""
+    keys = frozenset(raw)
+    if not ("schema" in keys and any(key in keys for key in ("on_top", "theme_surface", "edge_docking"))):
+        return raw, False
+
+    adapted: dict[str, object] = {}
+    has_canonical_top = "always_on_top" in keys
+    theme_value = raw["theme"] if "theme" in keys else _MISSING
+    used_surface = False
+    if theme_value not in ("dark", "light") and "theme_surface" in keys:
+        surface = raw["theme_surface"]
+        match = _HEX_COLOR.fullmatch(surface) if isinstance(surface, str) else None
+        if match:
+            hex_rgb = match.group(1)
+            r, g, b = int(hex_rgb[0:2], 16), int(hex_rgb[2:4], 16), int(hex_rgb[4:6], 16)
+            luminance = 0.299 * r + 0.587 * g + 0.114 * b
+            adapted["theme"] = "light" if luminance >= 128 else "dark"
+            used_surface = True
+
+    for key in keys:
+        if key == "theme" and "theme" in adapted:
+            continue
+        if key in _FIELDS:
+            adapted[key] = raw[key]
+        elif key == "on_top":
+            if not has_canonical_top:
+                adapted["always_on_top"] = raw["on_top"]
+            else:
+                adapted["on_top"] = None
+        elif key == "theme_surface" and used_surface:
+            continue
+        else:
+            adapted[key] = None
+
+    if "quota_group" not in adapted and isinstance(quota_group_text, str) and quota_group_text.strip():
+        adapted["quota_group"] = quota_group_text.strip()
+
+    return adapted, True

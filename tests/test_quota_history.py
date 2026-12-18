@@ -250,3 +250,20 @@ class QuotaHistoryWriteTests(unittest.TestCase):
         self.assertEqual([point.captured_at.isoformat() for point in history.read_history(self.path)], [
             "2026-01-01T12:00:00+08:00", "2026-01-01T12:05:00+08:00",
         ])
+
+    def test_v2_history_round_trip_with_full_none_reset_remains_v09_compatible(self):
+        snap1 = history.QuotaSnapshot(CAPTURE, {
+            "Gemini Models": (Bucket("5h", 1.0, None), Bucket("weekly", 0.85, RESET)),
+        })
+        snap2 = history.QuotaSnapshot(CAPTURE + timedelta(minutes=5), {
+            "Gemini Models": (Bucket("5h", 0.9, RESET), Bucket("weekly", 1.0, None)),
+            "Claude and GPT models": (Bucket("5h", 1.0, None),),
+        })
+        self.assertTrue(history.append_snapshot(self.path, snap1))
+        self.assertTrue(history.append_snapshot(self.path, snap2))
+        raw = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(raw["version"], 2)
+        loaded = history.read_history(self.path)
+        self.assertEqual(loaded, (snap1, snap2))
+        self.assertIsNone(loaded[0].groups["Gemini Models"][0].resets_at)
+        self.assertEqual(loaded[0].groups["Gemini Models"][1].resets_at, RESET)

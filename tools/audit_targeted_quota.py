@@ -48,7 +48,7 @@ if __name__ == "__main__":
     folder = Path(sys.argv[1])
     events = [json.loads(line) for line in (folder / "events.jsonl").read_text("utf8").splitlines()]
     process = json.loads((folder / "process.json").read_text("utf-8-sig"))
-    if not events or events[0]["version"] != "0.9.0-local" or any(
+    if not events or events[0]["version"] != "1.0.1-local" or any(
             event["pid"] != process["pid"] for event in events):
         raise ValueError("Unexpected trial identity")
     print(json.dumps(audit(events, read_history(folder / "quota-history.json")), indent=2))

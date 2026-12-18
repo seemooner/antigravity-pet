@@ -1,12 +1,12 @@
 [CmdletBinding()]
 param(
     [string] $PythonPath = '.venv/Scripts/python.exe',
-    [string] $Version = '0.9.0-local',
+    [string] $Version = '1.0.1-local',
     [string] $AssetPack = 'out/v02-assets-320-full',
     [switch] $Sign,
     [string] $Thumbprint,
     [uri] $TimestampUrl,
-    [string] $Output = 'out/v09-local'
+    [string] $Output = 'out/v101-local'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,9 +27,15 @@ try {
     $manifest = Join-Path $outputPath 'build.json'
     & $python tools/build_manifest.py $assets $Version $manifest
     if ($LASTEXITCODE) { throw 'Input snapshot failed.' }
-    & $python -m PyInstaller --noconfirm --onedir --windowed --noupx --name AntigravityPet `
-        --distpath $package --workpath (Join-Path $outputPath 'build') --specpath $spec `
-        --collect-data tzdata pet_v01.py *> (Join-Path $outputPath 'build.log')
+    $prevErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $python -m PyInstaller --noconfirm --onedir --windowed --noupx --name AntigravityPet `
+            --distpath $package --workpath (Join-Path $outputPath 'build') --specpath $spec `
+            --collect-data tzdata pet_v01.py *> (Join-Path $outputPath 'build.log')
+    } finally {
+        $ErrorActionPreference = $prevErrorAction
+    }
     if ($LASTEXITCODE) { throw "PyInstaller failed. See $outputPath/build.log." }
 
     $app = Join-Path $package 'AntigravityPet'
