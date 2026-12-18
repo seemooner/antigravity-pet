@@ -1,0 +1,226 @@
+{
+  "reference": "1.11.0 daily-install action exports, read-only comparison",
+  "art_provenance": "Catgirl character reference images supplied during character design. ZipZipPipe Gemini, Pixiv 148186519 p04. Attribution required, non-commercial only. Software redistribution unverified. See character-sources.json.",
+  "tracks": [
+    {
+      "file": "blink.webp",
+      "sha256": "c053503a5fce5bbd12cee0a318e5b798429db3018774a0ac59899e71f106eb9c",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 96,
+      "bytes": 31247974,
+      "distribution": "unverified"
+    },
+    {
+      "file": "cursor-gaze-left.webp",
+      "sha256": "4eb52f28064d168347c91d6d02d57dbac3af20eb25ba4779b4e6cf9ab37c3122",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 72,
+      "bytes": 18062082,
+      "distribution": "unverified"
+    },
+    {
+      "file": "cursor-gaze-right.webp",
+      "sha256": "5e13faa895c56c31288d4bc6932e4772197ff5ddddb05326ec65964002c8f095",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 72,
+      "bytes": 18132212,
+      "distribution": "unverified"
+    },
+    {
+      "file": "drag.webp",
+      "sha256": "222c29418b2197f1f62685a08c807b31f65e24527c65712d356ba2bcffb56891",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 180,
+      "bytes": 49792534,
+      "distribution": "unverified"
+    },
+    {
+      "file": "ear-twitch.webp",
+      "sha256": "6a70f8c337e11e2d29f90804c8f7ba8b947e04cd203073d7b7b5ee188fc01f85",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 120,
+      "bytes": 27370638,
+      "distribution": "unverified"
+    },
+    {
+      "file": "edge-dock-left.webp",
+      "sha256": "fa3c44871eb21d2d781b6fd1bfa3a73825d1edef4af249fd3256a457e1ab50c8",
+      "canvas": [
+        512,
+        512
+      ],
+      "frames": 21,
+      "bytes": 430270,
+      "distribution": "unverified"
+    },
+    {
+      "file": "edge-dock-right.webp",
+      "sha256": "24ec0b1d2ce16bcd19e3a83a39599521cbaf1f0371281ab24b6f7595f839d07e",
+      "canvas": [
+        512,
+        512
+      ],
+      "frames": 21,
+      "bytes": 406798,
+      "distribution": "unverified"
+    },
+    {
+      "file": "happy.webp",
+      "sha256": "040af80549fc0ce18503cd073e80407411696d08d19866d93bcca69ee0ba7d79",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 156,
+      "bytes": 41753934,
+      "distribution": "unverified"
+    },
+    {
+      "file": "idle-fullbody.webp",
+      "sha256": "d61438bbe3898065218bb604dcb1885716d3b0e430a74d8c6acaef03988b1b9d",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 96,
+      "bytes": 31251102,
+      "distribution": "unverified"
+    },
+    {
+      "file": "landing-contour.webp",
+      "sha256": "a5177d465131ab2e6302f74d88a130417fd97ecb9415cbea55340e861154426b",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 120,
+      "bytes": 26422068,
+      "distribution": "unverified"
+    },
+    {
+      "file": "pat.webp",
+      "sha256": "bd6ff18b8e7559c7cb62f3cd95fcc5afaaf4a77fcbdfc06cba7f25204072fdd6",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 120,
+      "bytes": 29417250,
+      "distribution": "unverified"
+    },
+    {
+      "file": "peek-left.webp",
+      "sha256": "f89fd176378b31a06e140681db0402d55c0053935d440625a280ae92ee089ad7",
+      "canvas": [
+        512,
+        512
+      ],
+      "frames": 78,
+      "bytes": 4437542,
+      "distribution": "unverified"
+    },
+    {
+      "file": "peek-right.webp",
+      "sha256": "1951b70360e418ee5f6473cad5d650f5502f6b852007af6cc2bc2e5cde582b06",
+      "canvas": [
+        512,
+        512
+      ],
+      "frames": 78,
+      "bytes": 4341254,
+      "distribution": "unverified"
+    },
+    {
+      "file": "pickup-contour.webp",
+      "sha256": "df042ba438aca61c4d4ae10ae39a4ae645e333f5e456afedfcfda90f6fc7adb5",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 33,
+      "bytes": 9273038,
+      "distribution": "unverified"
+    },
+    {
+      "file": "quota-check.webp",
+      "sha256": "fb2bd61a5c6b516b99108995da1ab6bf62b887a952acd1d8cd55eddffd2887ee",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 312,
+      "bytes": 93315632,
+      "distribution": "unverified"
+    },
+    {
+      "file": "sleepy-yawn.webp",
+      "sha256": "f5998c7472f620eab4149586c670d92a5374c6437124d23e3a388113290ad9db",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 192,
+      "bytes": 29173684,
+      "distribution": "unverified"
+    },
+    {
+      "file": "stretch.webp",
+      "sha256": "7c1c025b8e12c98f6fba85d5d617f1644754536f26aeb40b44b16d1c6a71c73b",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 288,
+      "bytes": 73393690,
+      "distribution": "unverified"
+    },
+    {
+      "file": "tail-glance.webp",
+      "sha256": "c357631d5fd35a5d506cf6497b2e0253097254b8ce7a7f6a0a6e2c8170a6b591",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 197,
+      "bytes": 43340816,
+      "distribution": "unverified"
+    },
+    {
+      "file": "tsundere-shy.webp",
+      "sha256": "af56c6d1d4a975f2e2eb24c93fd2addad3b4ba5e4987ec8c5632d42d331423c7",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 144,
+      "bytes": 34712430,
+      "distribution": "unverified"
+    },
+    {
+      "file": "wave-hello-v5.webp",
+      "sha256": "c2efd094e64c4e6f898b0680a250163c2560b6a43f682fd06b18a8315727ab6c",
+      "canvas": [
+        720,
+        720
+      ],
+      "frames": 66,
+      "bytes": 21547128,
+      "distribution": "unverified"
+    }
+  ]
+}

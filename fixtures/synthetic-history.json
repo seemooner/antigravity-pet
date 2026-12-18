@@ -1,0 +1,38 @@
+[
+  {
+    "captured_at": "2026-01-01T04:00:00Z",
+    "groups": {
+      "Gemini": [
+        {
+          "window": "5h",
+          "remaining_fraction": 0.55,
+          "resets_at": "2026-01-01T05:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "captured_at": "2026-01-01T06:00:00Z",
+    "groups": {
+      "Gemini": [
+        {
+          "window": "5h",
+          "remaining_fraction": 0.95,
+          "resets_at": "2026-01-01T10:00:00Z"
+        }
+      ]
+    }
+  },
+  {
+    "captured_at": "2026-01-03T22:30:00Z",
+    "groups": {
+      "Gemini": [
+        {
+          "window": "5h",
+          "remaining_fraction": 0.43,
+          "resets_at": "2026-01-04T00:00:00Z"
+        }
+      ]
+    }
+  }
+]

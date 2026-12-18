@@ -1,0 +1,2 @@
+PySide6-Essentials==6.9.2
+tzdata==2026.2; sys_platform == "win32"

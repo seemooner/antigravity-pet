@@ -1,0 +1,37 @@
+{
+  "version": "0.9.0-local",
+  "package_sha256": "74A19178F00F38D7FFFFE912516EDD281A965C72C2F2358019AD80F23CE1EC97",
+  "active_seconds": 86413,
+  "target_seconds": 86400,
+  "samples": 291,
+  "alive_samples": 291,
+  "sampling_gaps_over_7min": 1,
+  "resource_medians": {
+    "first_hour": {
+      "samples": 13,
+      "private_mib": 30.2,
+      "working_set_mib": 72.9,
+      "handles": 467.0
+    },
+    "last_hour": {
+      "samples": 12,
+      "private_mib": 33.3,
+      "working_set_mib": 29.8,
+      "handles": 461.0
+    }
+  },
+  "private_memory_peak_mib": 34.8,
+  "working_set_peak_mib": 73.5,
+  "quota": [
+    {
+      "fresh": 179,
+      "timeout": 3
+    },
+    {
+      "read_failed": 5,
+      "fresh": 108
+    }
+  ],
+  "regression_tests_passed": 180,
+  "main_window_samples": 5
+}
