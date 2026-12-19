@@ -22,6 +22,7 @@ from gesture_policy import GesturePolicy
 from motion import FrameBuffer, MotionPack
 from pet_preferences import Preferences
 from quota_client import QuotaClient
+from star_card_style import menu_style
 from transitions import PoseEntries
 
 TRACKS = {
@@ -503,39 +504,81 @@ class Pet(QWidget):
         menu.exec(event.globalPos())
 
     def populate_menu(self, menu, from_tray=False):
+        theme = self.preferences.options.theme if self.preferences else "dark"
+        menu.setAttribute(Qt.WA_TranslucentBackground)
+        menu.setWindowFlag(Qt.FramelessWindowHint)
+        menu.setWindowFlag(Qt.NoDropShadowWindowHint)
+        menu.setStyleSheet(menu_style(theme))
+
+        def add_group(builders):
+            non_empty = [b for b in builders if b is not None]
+            if not non_empty:
+                return
+            if menu.actions():
+                menu.addSeparator()
+            for build in non_empty:
+                build()
+
+        # Group 1: Quota & stats
+        quota_items = []
         if self.has_quota:
             show_quota = self.controls.view_quota if from_tray else lambda: self.quota_ui.open()
-            menu.addAction("查看额度", show_quota)
+            quota_items.append(lambda: menu.addAction("查看额度", show_quota))
         if self.controls:
-            menu.addAction("Token 统计", self.controls.open_tokens)
+            quota_items.append(lambda: menu.addAction("Token 统计", self.controls.open_tokens))
         if not self.dock and self.isVisible():
-            menu.addAction("查阅星盘", self.start_quota)
+            quota_items.append(lambda: menu.addAction("查阅星盘", self.start_quota))
+        add_group(quota_items)
+
+        # Group 2: Character actions & edge docking
+        motion_items = []
         if self.dock_sides:
             if self.dock:
-                menu.addAction("探头", self.request_peek)
-                menu.addAction("离开屏幕边缘", self.clear_dock)
+                motion_items.append(lambda: menu.addAction("探头", self.request_peek))
+                motion_items.append(lambda: menu.addAction("离开屏幕边缘", self.clear_dock))
             elif self.isVisible():
-                actions = menu.addMenu("手动动作")
-                for track, label in INTERACTIONS.items():
-                    if track in self.pack.tracks:
-                        actions.addAction(label, lambda checked=False, name=track: self.start_interaction(name))
+                def add_actions_submenu():
+                    actions = menu.addMenu("手动动作")
+                    actions.setAttribute(Qt.WA_TranslucentBackground)
+                    actions.setWindowFlag(Qt.FramelessWindowHint)
+                    actions.setWindowFlag(Qt.NoDropShadowWindowHint)
+                    actions.setStyleSheet(menu_style(theme))
+                    for track, label in INTERACTIONS.items():
+                        if track in self.pack.tracks:
+                            actions.addAction(
+                                label,
+                                lambda checked=False, name=track: self.start_interaction(name),
+                            )
+
+                motion_items.append(add_actions_submenu)
                 if "left" in self.dock_sides:
-                    menu.addAction("停靠左侧", lambda: self.start_dock("left"))
+                    motion_items.append(lambda: menu.addAction("停靠左侧", lambda: self.start_dock("left")))
                 if "right" in self.dock_sides:
-                    menu.addAction("停靠右侧", lambda: self.start_dock("right"))
+                    motion_items.append(lambda: menu.addAction("停靠右侧", lambda: self.start_dock("right")))
+        add_group(motion_items)
+
+        # Group 3: Chat & settings
+        app_items = []
         if self.controls:
-            menu.addSeparator()
-            menu.addAction("猫娘闲聊", self.controls.open_chat)
-            menu.addAction("桌宠设置", lambda: self.controls.settings.open_current())
-            if self.controls.tray:
-                menu.addAction("找回桌宠", self.controls.find_pet)
-                menu.addAction("隐藏桌宠" if self.isVisible() else "显示桌宠",
-                               self.controls.toggle_visibility)
+            app_items.append(lambda: menu.addAction("猫娘闲聊", self.controls.open_chat))
+            app_items.append(lambda: menu.addAction("桌宠设置", lambda: self.controls.settings.open_current()))
+        add_group(app_items)
+
+        # Group 4: Window & exit
+        window_items = []
+        if self.controls and self.controls.tray:
+            window_items.append(lambda: menu.addAction("找回桌宠", self.controls.find_pet))
+            window_items.append(lambda: menu.addAction(
+                "隐藏桌宠" if self.isVisible() else "显示桌宠",
+                self.controls.toggle_visibility,
+            ))
+
         def request_exit():
             journal.emit("exit_request", source="tray" if from_tray else "menu")
             self.close()
 
-        menu.addAction("退出桌宠", request_exit)
+        window_items.append(lambda: menu.addAction("退出桌宠", request_exit))
+        add_group(window_items)
 
     @staticmethod
     def point_fields(point):

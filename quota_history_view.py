@@ -3,11 +3,11 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimeZone
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from quota_timeline import query_timeline
-from star_card_style import PALETTES
+from star_card_style import PALETTES, StyledComboBox
 
 
 def local_timezone():
@@ -22,13 +22,16 @@ class HistoryPlot(QWidget):
         super().__init__()
         self.view = None
         self.theme = "dark"
-        self.setMinimumSize(320, 138)
+        self.setMinimumSize(360, 144)
         self.setAccessibleName("额度历史曲线")
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        painter.fillRect(self.rect(), QColor(PALETTES[self.theme][-1]))
+        _, _, border, _, _, _, _, well = PALETTES[self.theme]
+        painter.setPen(QPen(QColor(border), 1.0))
+        painter.setBrush(QColor(well))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 8.0, 8.0)
         try:
             self.draw_history(painter)
         finally:
@@ -36,40 +39,49 @@ class HistoryPlot(QWidget):
 
     def draw_history(self, painter):
         view = self.view
-        _, _, border, ink, _, violet, _, _ = PALETTES[self.theme]
-        painter.setPen(QColor(ink))
+        _, _, border, _, muted, violet, _, _ = PALETTES[self.theme]
+        axis_font = QFont("Segoe UI")
+        axis_font.setPixelSize(11)
+        painter.setFont(axis_font)
         if view is None or not view.segments:
+            msg_font = QFont("Microsoft YaHei UI")
+            msg_font.setPixelSize(12)
+            painter.setFont(msg_font)
+            painter.setPen(QColor(muted))
             painter.drawText(self.rect(), Qt.AlignCenter, "此范围暂无实测额度")
             return
 
-        plot = QRectF(42, 12, self.width() - 54, self.height() - 36)
+        plot = QRectF(44, 14, self.width() - 60, self.height() - 40)
         dates = view.days
         tz = view.segments[0].points[0].captured_at.tzinfo
         left = datetime.combine(dates[0].day, time.min, tzinfo=tz).timestamp()
         right = datetime.combine(dates[-1].day + timedelta(days=1), time.min, tzinfo=tz).timestamp()
-        for proportion in (0, .5, 1):
+        for proportion in (0, 0.5, 1):
             y = plot.bottom() - proportion * plot.height()
-            painter.setPen(QColor(border))
+            painter.setPen(QPen(QColor(border), 1.0))
             painter.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
-            painter.setPen(QColor(ink))
-            painter.drawText(QRectF(3, y-8, 34, 16), Qt.AlignRight | Qt.AlignVCenter,
+            painter.setPen(QColor(muted))
+            painter.drawText(QRectF(4, y - 8, 34, 16), Qt.AlignRight | Qt.AlignVCenter,
                              f"{proportion:.0%}")
-        painter.drawText(QRectF(plot.left(), plot.bottom()+3, plot.width(), 19),
+        painter.setPen(QColor(muted))
+        painter.drawText(QRectF(plot.left(), plot.bottom() + 6, plot.width(), 18),
                          Qt.AlignLeft, dates[0].day.isoformat())
         if len(dates) > 1:
-            painter.drawText(QRectF(plot.left(), plot.bottom()+3, plot.width(), 19),
+            painter.drawText(QRectF(plot.left(), plot.bottom() + 6, plot.width(), 18),
                              Qt.AlignRight, dates[-1].day.isoformat())
-        painter.setPen(QPen(QColor(violet), 1.5))
+        painter.setPen(QPen(QColor(violet), 1.75, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         painter.setBrush(QColor(violet))
         for segment in view.segments:
             previous = None
             for sample in segment.points:
                 fraction = (sample.captured_at.timestamp() - left) / (right - left)
-                point = QPointF(plot.left() + fraction * plot.width(),
-                                plot.bottom() - sample.remaining_fraction * plot.height())
+                point = QPointF(
+                    plot.left() + fraction * plot.width(),
+                    plot.bottom() - sample.remaining_fraction * plot.height(),
+                )
                 if previous is not None:
                     painter.drawLine(previous, point)
-                painter.drawEllipse(point, 2.1, 2.1)
+                painter.drawEllipse(point, 2.3, 2.3)
                 previous = point
 
 
@@ -78,27 +90,41 @@ class HistoryView(QWidget):
         super().__init__()
         self.client = client
         self.group = ""
-        self.bucket = QComboBox()
+        self.bucket = StyledComboBox()
         self.bucket.setAccessibleName("历史额度周期")
-        self.period = QComboBox()
+        self.period = StyledComboBox()
         self.period.setAccessibleName("历史范围")
         for label, value in (("7 天", "7d"), ("30 天", "30d"), ("全部历史", "all")):
             self.period.addItem(label, value)
         self.summary = QLabel()
+        self.summary.setObjectName("hintLabel")
         self.summary.setAccessibleName("历史采样数")
         self.plot = HistoryPlot()
+
+        header_label = QLabel("额度历史")
+        header_label.setObjectName("sectionTitle")
         row = QHBoxLayout()
-        row.addWidget(QLabel("额度历史"))
-        row.addStretch()
+        row.setSpacing(8)
+        row.addWidget(header_label)
+        row.addStretch(1)
         row.addWidget(self.bucket)
         row.addWidget(self.period)
+
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 4, 0, 0)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
         layout.addLayout(row)
         layout.addWidget(self.plot)
         layout.addWidget(self.summary)
+
         self.bucket.currentIndexChanged.connect(self.update_plot)
         self.period.currentIndexChanged.connect(self.update_plot)
+
+    def set_theme(self, theme):
+        self.plot.theme = theme
+        self.bucket.set_theme(theme)
+        self.period.set_theme(theme)
+        self.plot.update()
 
     def update_group(self, group):
         self.group = group
@@ -119,9 +145,14 @@ class HistoryView(QWidget):
 
     def update_plot(self):
         zone = local_timezone()
-        self.plot.view = query_timeline(self.client.history, group=self.group,
-                                       window=self.bucket.currentText(), period=self.period.currentData(),
-                                       display_tz=zone, now=datetime.now(zone))
+        self.plot.view = query_timeline(
+            self.client.history,
+            group=self.group,
+            window=self.bucket.currentText(),
+            period=self.period.currentData(),
+            display_tz=zone,
+            now=datetime.now(zone),
+        )
         view = self.plot.view
         gaps = sum(len(day.gaps) for day in view.days)
         self.summary.setText(self.client.history_error or f"{len(view.points)} 个实测点 · {gaps} 处缺失")
