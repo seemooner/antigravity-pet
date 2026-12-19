@@ -72,6 +72,8 @@ args.output.mkdir(parents=True, exist_ok=False)
 poses = PoseEntries(args.pack / "index.json", args.pack / "pose-transitions.json")
 pet = Probe(MotionPack(args.pack), args.output / "trace.jsonl" if args.trace else None,
             poses, preferences=Preferences(args.output / "settings.ini"))
+if pet.controls:
+    pet.controls.fullscreen_timer.stop()
 pet.setAttribute(Qt.WA_ShowWithoutActivating)
 pet.move(100, 120)
 results = {}

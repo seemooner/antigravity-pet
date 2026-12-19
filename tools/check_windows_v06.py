@@ -64,6 +64,8 @@ if __name__ == "__main__":
     assert app.platformName() == "windows"
     with TemporaryDirectory() as folder:
         widget = Pet(MotionPack(sys.argv[1]), preferences=Preferences(Path(folder)/"settings.ini"))
+        if widget.controls:
+            widget.controls.fullscreen_timer.stop()
         try:
             check(widget)
         finally:

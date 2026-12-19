@@ -1,0 +1,93 @@
+{
+  "baseline_commit": "273612c91be93e99a87699f52c2e871b4fe65338",
+  "date": "2026-12-19",
+  "asset_pack": {
+    "tracks": 20,
+    "frames": 2462,
+    "index_sha256": "f1d3ba78c2215f5ef01a34642609d266eda73147d70c437363d866ee64a42a99",
+    "index_sha256_matches_transitions": true,
+    "asset_pose_transitions_matches": true
+  },
+  "display_environment": {
+    "screen_count": 1,
+    "logical_resolution": "2048x1152",
+    "device_pixel_ratio": 1.25,
+    "physical_dual_monitor_drag": "deferred_no_second_monitor",
+    "mixed_dpi_geometry_unit_tests": "passed"
+  },
+  "startup_ms": {
+    "runs": 21,
+    "first_ms": 709.1,
+    "median_ms": 579.82,
+    "p95_ms": 851.9
+  },
+  "frame_intervals_ms": {
+    "idle": {
+      "seconds": 4.007,
+      "one_core_pct": 3.9,
+      "callbacks": 99,
+      "paints": 96,
+      "median_ms": 41.649,
+      "p95_ms": 43.38
+    },
+    "quota": {
+      "seconds": 3.995,
+      "one_core_pct": 5.48,
+      "callbacks": 247,
+      "paints": 240,
+      "median_ms": 16.658,
+      "p95_ms": 18.269
+    },
+    "rest": {
+      "seconds": 3.201,
+      "one_core_pct": 0.0,
+      "callbacks": 0,
+      "paints": 0,
+      "median_ms": null,
+      "p95_ms": null
+    },
+    "hidden": {
+      "seconds": 2.21,
+      "one_core_pct": 0.0,
+      "callbacks": 0,
+      "paints": 0,
+      "median_ms": null,
+      "p95_ms": null
+    }
+  },
+  "memory_mib": {
+    "startup_idle_256": {
+      "working_set_mib": 65.33,
+      "private_mib": 30.61,
+      "peak_working_set_mib": 65.33
+    },
+    "idle_320": {
+      "working_set_mib": 66.4,
+      "private_mib": 31.32,
+      "peak_working_set_mib": 66.58
+    },
+    "dock_rest_320": {
+      "working_set_mib": 67.58,
+      "private_mib": 29.3,
+      "peak_working_set_mib": 71.49
+    },
+    "quota_card": {
+      "working_set_mib": 69.15,
+      "private_mib": 30.53,
+      "peak_working_set_mib": 71.49
+    },
+    "hidden": {
+      "working_set_mib": 69.69,
+      "private_mib": 30.53,
+      "peak_working_set_mib": 73.46
+    }
+  },
+  "checks": {
+    "unittest_passed": 202,
+    "check_windows_v06": "passed",
+    "check_daily_baseline_v102": "passed",
+    "bailong_fallback_intact": true,
+    "benchmark_fullscreen_fix": true,
+    "live_fullscreen_yield_observed": true
+  }
+}
