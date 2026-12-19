@@ -210,7 +210,7 @@ def card_style(theme):
         QDialog {{
             background: {base};
             color: {ink};
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            font-family: "Microsoft YaHei UI";
             font-size: 13px;
         }}
         QWidget#tabPage {{
@@ -218,7 +218,7 @@ def card_style(theme):
         }}
         QLabel {{
             color: {ink};
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            font-family: "Microsoft YaHei UI";
             font-size: 13px;
         }}
         QLabel#dialogTitle {{
@@ -258,7 +258,7 @@ def card_style(theme):
         }}
         QLabel#kpiFigure {{
             color: {ink};
-            font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+            font-family: "Segoe UI";
             font-size: 26px;
             font-weight: 600;
         }}
@@ -323,7 +323,7 @@ def card_style(theme):
         }}
         QCheckBox {{
             color: {ink};
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            font-family: "Microsoft YaHei UI";
             font-size: 13px;
             spacing: 8px;
         }}
@@ -348,7 +348,7 @@ def card_style(theme):
             border-bottom: 2px solid transparent;
             padding: 8px 4px 10px 4px;
             margin-right: 20px;
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            font-family: "Microsoft YaHei UI";
             font-size: 13px;
             font-weight: 500;
         }}
@@ -370,7 +370,7 @@ def card_style(theme):
             border-radius: 8px;
             min-height: 32px;
             padding: 2px 12px;
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            font-family: "Microsoft YaHei UI";
             font-size: 13px;
         }}
         QComboBox {{
@@ -538,7 +538,7 @@ def card_style(theme):
             border: 1px solid {border};
             border-radius: 8px;
             padding: 6px 10px;
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            font-family: "Microsoft YaHei UI";
             font-size: 13px;
             selection-background-color: {violet};
             selection-color: {tok["on_accent"]};
@@ -565,7 +565,7 @@ def card_style(theme):
             selection-background-color: {tok["info_bg"]};
             selection-color: {ink};
             outline: 0;
-            font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+            font-family: "Segoe UI";
             font-size: 13px;
         }}
         QTableWidget::item, QTableView::item {{
@@ -588,7 +588,7 @@ def card_style(theme):
             border: none;
             border-bottom: 1px solid {border};
             padding: 7px 10px;
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            font-family: "Microsoft YaHei UI";
             font-size: 12px;
             font-weight: 600;
         }}
@@ -711,7 +711,7 @@ def menu_style(theme):
             border: 1px solid {border};
             border-radius: 10px;
             padding: 6px;
-            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            font-family: "Microsoft YaHei UI";
             font-size: 13px;
         }}
         QMenu::item {{
@@ -752,7 +752,7 @@ def badge_style(theme):
     return (
         f"QToolButton {{"
         f" background: {surface}; color: {ink}; border: 1.5px solid {violet};"
-        f" border-radius: 18px; font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif;"
+        f" border-radius: 18px; font-family: 'Segoe UI';"
         f" font-size: 13px; font-weight: 600; padding: 0 6px; }}"
         f"QToolButton:hover {{ background: {tok['surface_hover']}; }}"
         f"QToolButton:focus {{ border: 2px solid {tok['focus_ring']}; }}"

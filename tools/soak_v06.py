@@ -119,6 +119,8 @@ if __name__ == "__main__":
     assert app.platformName() == "offscreen"
     poses = PoseEntries(args.pack/"index.json", args.pack/"pose-transitions.json")
     pet = Pet(MotionPack(args.pack), entries=poses, preferences=Preferences(args.output/"prefs.ini"))
+    if pet.controls:
+        pet.controls.fullscreen_timer.stop()
     try:
         run(pet, args.output, args.seconds)
     finally:

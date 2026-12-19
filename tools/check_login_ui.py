@@ -6,6 +6,7 @@ from unittest.mock import patch
 from PySide6.QtWidgets import QApplication
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+import diagnostics
 import login_start
 from motion import MotionPack
 from pet_preferences import Preferences
@@ -13,7 +14,8 @@ from pet_v01 import Pet
 
 root=Path(sys.argv[1]).resolve()
 assert root.is_relative_to(Path("out").resolve())
-exe=root/"1.0.1-local"/"AntigravityPet.exe"
+version=sys.argv[2] if len(sys.argv)>2 else diagnostics.VERSION
+exe=root/version/"AntigravityPet.exe"
 assert login_start.points_to(root/"AntigravityPet.lnk",exe)
 link=root/"TestStartup.lnk"
 assert not link.exists()

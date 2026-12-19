@@ -1,12 +1,12 @@
 [CmdletBinding()]
 param(
     [string] $PythonPath = '.venv/Scripts/python.exe',
-    [string] $Version = '1.0.1-local',
+    [string] $Version = '1.3.0-local',
     [string] $AssetPack = 'out/v02-assets-320-full',
     [switch] $Sign,
     [string] $Thumbprint,
     [uri] $TimestampUrl,
-    [string] $Output = 'out/v101-local'
+    [string] $Output = 'out/v130-local'
 )
 
 $ErrorActionPreference = 'Stop'

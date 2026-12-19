@@ -1,0 +1,132 @@
+{
+  "version": "1.3.0-local",
+  "date": "2026-12-19",
+  "baseline_commits": {
+    "v101_remote_main": "273612c91be93e99a87699f52c2e871b4fe65338",
+    "v102_local": "232345b",
+    "v11_local": "af3927d",
+    "v12_local": "0dae95e"
+  },
+  "package_sha256": "9217370CA0999A44587340760174866C80E9956A42E276CBCE34C3336A74395D",
+  "package_bytes": 276268092,
+  "verified_files": 833,
+  "archive_entries": 840,
+  "signature": "NotSigned",
+  "tracks": 20,
+  "frames": 2462,
+  "unittest_passed": 215,
+  "wcag_contrast": "passed",
+  "qss_single_font_family_guard": "passed",
+  "dpi_scaling_100_125_150": "passed",
+  "keyboard_reachability": "passed",
+  "startup_frozen_ms": {
+    "runs": 21,
+    "first_ms": 451.2,
+    "median_ms": 464.21,
+    "p95_ms": 518.35
+  },
+  "startup_source_ms": {
+    "runs": 21,
+    "first_ms": 590.5,
+    "median_ms": 448.33,
+    "p95_ms": 540.76
+  },
+  "frame_intervals_ms": {
+    "idle": {
+      "seconds": 4.005,
+      "one_core_pct": 1.56,
+      "callbacks": 97,
+      "paints": 96,
+      "median_ms": 41.721,
+      "p95_ms": 43.442
+    },
+    "quota": {
+      "seconds": 4.006,
+      "one_core_pct": 3.51,
+      "callbacks": 248,
+      "paints": 240,
+      "median_ms": 16.667,
+      "p95_ms": 18.343
+    },
+    "rest": {
+      "seconds": 3.208,
+      "one_core_pct": 0.0,
+      "callbacks": 0,
+      "paints": 0,
+      "median_ms": null,
+      "p95_ms": null
+    },
+    "hidden": {
+      "seconds": 2.197,
+      "one_core_pct": 0.0,
+      "callbacks": 0,
+      "paints": 0,
+      "median_ms": null,
+      "p95_ms": null
+    }
+  },
+  "daily_memory_mib_after_qss_fix": {
+    "startup_idle_256": {
+      "working_set_mib": 66.2,
+      "private_mib": 31.07,
+      "peak_working_set_mib": 66.2
+    },
+    "idle_320": {
+      "working_set_mib": 67.52,
+      "private_mib": 32.01,
+      "peak_working_set_mib": 67.52
+    },
+    "dock_rest_320": {
+      "working_set_mib": 72.09,
+      "private_mib": 31.45,
+      "peak_working_set_mib": 72.86
+    },
+    "quota_card": {
+      "working_set_mib": 73.51,
+      "private_mib": 32.05,
+      "peak_working_set_mib": 73.52
+    },
+    "hidden": {
+      "working_set_mib": 74.02,
+      "private_mib": 33.36,
+      "peak_working_set_mib": 78.04
+    }
+  },
+  "soak_60s": {
+    "backend": "offscreen",
+    "samples": 36,
+    "elapsed_s": 60.685,
+    "max_gap_s": 3.021,
+    "frames": 2113,
+    "ws_mib": 56.91,
+    "private_mib": 33.688,
+    "peak_ws_mib": 58.039,
+    "handles": 240
+  },
+  "checks": {
+    "verify_self_test": "passed",
+    "verify_fixtures_7_rejections": "passed",
+    "lifecycle_090_to_130_rollback": "passed",
+    "login_ui_isolated": "passed",
+    "single_instance_live": "passed",
+    "windows_v04": "passed",
+    "windows_v04_dots": "passed",
+    "windows_v06": "passed",
+    "daily_baseline_v102": "passed",
+    "chat_loopback": "passed"
+  },
+  "memory_regression_fixed": {
+    "root_cause": "Qt 6.9.2 Windows QSS multi-entry font-family fallback list triggered DirectWrite font cache expansion",
+    "dock_rest_320_before_ws_mib": 125.76,
+    "dock_rest_320_before_private_mib": 55.9,
+    "dock_rest_320_after_ws_mib": 72.09,
+    "dock_rest_320_after_private_mib": 31.45,
+    "reclaimed_ws_mib": 53.67,
+    "reclaimed_private_mib": 24.45
+  },
+  "pending": [
+    "continuous_24h_trial",
+    "physical_dual_monitor_drag",
+    "external_distribution_clearance"
+  ]
+}
