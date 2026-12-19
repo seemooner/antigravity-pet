@@ -256,6 +256,12 @@ def card_style(theme):
             color: {muted};
             font-size: 12px;
         }}
+        QLabel#kpiFigure {{
+            color: {ink};
+            font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+            font-size: 26px;
+            font-weight: 600;
+        }}
         QLabel#errorBanner {{
             background: {tok["err_bg"]};
             color: {tok["err_fg"]};
@@ -433,6 +439,182 @@ def card_style(theme):
         }}
         QPushButton#ghostButton:pressed {{
             background: {tok["surface_pressed"]};
+        }}
+        QPushButton#ghostButton:pressed {{
+            background: {tok["surface_pressed"]};
+        }}
+        QPushButton#textLink {{
+            background: transparent;
+            color: {muted};
+            border: 1px solid transparent;
+            min-height: 28px;
+            padding: 2px 8px 2px 0px;
+            text-align: left;
+            font-size: 12px;
+        }}
+        QPushButton#textLink:hover {{
+            color: {ink};
+            background: transparent;
+        }}
+        QPushButton#textLink:focus {{
+            border-bottom: 1px solid {violet};
+        }}
+        QPushButton#quietPrimary {{
+            background: {surface};
+            color: {tok["ink_secondary"]};
+            border: 1px solid {border};
+            font-weight: 500;
+            padding: 2px 16px;
+        }}
+        QPushButton#quietPrimary:hover {{
+            background: {tok["surface_hover"]};
+            color: {ink};
+        }}
+        QPushButton#collapseToggle {{
+            background: transparent;
+            color: {tok["ink_secondary"]};
+            border: 1px solid {border};
+            border-radius: 8px;
+            min-height: 28px;
+            padding: 2px 10px;
+            font-size: 12px;
+            font-weight: 500;
+        }}
+        QPushButton#collapseToggle:hover {{
+            background: {tok["surface_hover"]};
+            color: {ink};
+            border-color: {muted};
+        }}
+        QPushButton#stopButton {{
+            background: {tok["err_bg"]};
+            color: {tok["err_fg"]};
+            border: 1px solid {tok["err_border"]};
+            font-weight: 600;
+            padding: 2px 16px;
+        }}
+        QPushButton#stopButton:hover {{
+            border-color: {tok["err_fg"]};
+        }}
+        QPushButton#retryButton {{
+            background: {tok["warn_bg"]};
+            color: {tok["warn_fg"]};
+            border: 1px solid {border};
+            border-radius: 8px;
+            min-height: 28px;
+            padding: 1px 16px;
+            font-size: 12px;
+            font-weight: 600;
+        }}
+        QPushButton#retryButton:hover {{
+            border-color: {tok["warn_fg"]};
+        }}
+        QPushButton#chartModeBtn {{
+            background: transparent;
+            color: {muted};
+            border: 1px solid transparent;
+            border-radius: 6px;
+            min-height: 24px;
+            padding: 1px 10px;
+            font-size: 12px;
+            font-weight: 500;
+        }}
+        QPushButton#chartModeBtn:hover {{
+            background: {tok["surface_hover"]};
+            color: {ink};
+        }}
+        QPushButton#chartModeBtn:checked {{
+            background: {tok["info_bg"]};
+            color: {violet};
+            border: 1px solid {border};
+            font-weight: 600;
+        }}
+        QPushButton#chartModeBtn:focus {{
+            border: 1px solid {violet};
+            outline: none;
+        }}
+        QLineEdit, QTextEdit {{
+            background: {surface};
+            color: {ink};
+            border: 1px solid {border};
+            border-radius: 8px;
+            padding: 6px 10px;
+            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            font-size: 13px;
+            selection-background-color: {violet};
+            selection-color: {tok["on_accent"]};
+        }}
+        QLineEdit:focus, QTextEdit:focus {{
+            border: 1px solid {violet};
+        }}
+        QLineEdit:disabled, QTextEdit:disabled {{
+            background: {base};
+            color: {muted};
+        }}
+        QTextEdit#chatTranscript {{
+            background: {tok["surface_subtle"]};
+            border: 1px solid {border};
+            border-radius: 12px;
+            padding: 8px;
+        }}
+        QTableWidget, QTableView {{
+            background: {base};
+            alternate-background-color: {tok["surface_subtle"]};
+            border: 1px solid {border};
+            border-radius: 8px;
+            gridline-color: transparent;
+            selection-background-color: {tok["info_bg"]};
+            selection-color: {ink};
+            outline: 0;
+            font-family: "Segoe UI", "Microsoft YaHei UI", sans-serif;
+            font-size: 13px;
+        }}
+        QTableWidget::item, QTableView::item {{
+            padding: 4px 10px;
+            border: none;
+        }}
+        QTableWidget::item:hover, QTableView::item:hover {{
+            background: {tok["surface_hover"]};
+        }}
+        QTableWidget::item:selected, QTableView::item:selected {{
+            background: {tok["info_bg"]};
+            color: {ink};
+        }}
+        QTableWidget::item:focus, QTableView::item:focus {{
+            border: 1px solid {violet};
+        }}
+        QHeaderView::section {{
+            background: {surface};
+            color: {muted};
+            border: none;
+            border-bottom: 1px solid {border};
+            padding: 7px 10px;
+            font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+            font-size: 12px;
+            font-weight: 600;
+        }}
+        QTableCornerButton::section {{
+            background: {surface};
+            border: none;
+            border-bottom: 1px solid {border};
+        }}
+        QScrollBar:vertical {{
+            background: transparent;
+            width: 8px;
+            margin: 4px 0;
+        }}
+        QScrollBar::handle:vertical {{
+            background: {border};
+            border-radius: 4px;
+            min-height: 24px;
+        }}
+        QScrollBar::handle:vertical:hover {{
+            background: {muted};
+        }}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+            height: 0px;
+        }}
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+            background: transparent;
         }}
         QPushButton:disabled, QComboBox:disabled, QSpinBox:disabled {{
             color: {muted};
