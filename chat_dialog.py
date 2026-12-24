@@ -62,7 +62,7 @@ class ChatDialog(QDialog):
         title_box.setSpacing(2)
         title = QLabel("Gemini")
         title.setObjectName("dialogTitle")
-        subtitle = QLabel("本地临时对话")
+        subtitle = QLabel("临时对话 · 关闭后清空")
         subtitle.setObjectName("dialogSubtitle")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
@@ -96,7 +96,7 @@ class ChatDialog(QDialog):
             field.setAccessibleName(label_text)
             form.addRow(lbl, field)
         conn_layout.addLayout(form)
-        conn_hint = QLabel("修改服务地址或关闭窗口后立即清空密钥与对话")
+        conn_hint = QLabel("更换服务地址会清空密钥和对话，切换模型会清空对话")
         conn_hint.setObjectName("hintLabel")
         conn_hint.setWordWrap(True)
         conn_layout.addWidget(conn_hint)
@@ -113,6 +113,8 @@ class ChatDialog(QDialog):
         self.transcript = QTextEdit()
         self.transcript.setObjectName("chatTranscript")
         self.transcript.setReadOnly(True)
+        self.transcript.setMinimumHeight(120)
+        self.transcript.document().setDocumentMargin(6)
         self.transcript.setPlaceholderText("今天想聊点什么？")
         self.transcript.setAccessibleName("对话记录")
         layout.addWidget(self.transcript, 1)
@@ -156,7 +158,7 @@ class ChatDialog(QDialog):
         self.clear.setObjectName("textLink")
         self.clear.setAutoDefault(False)
         self.clear.clicked.connect(self.clear_chat)
-        privacy = QLabel("关闭窗口后清空密钥与对话")
+        privacy = QLabel("密钥仅在本次窗口有效")
         privacy.setObjectName("hintLabel")
         footer.addWidget(self.clear)
         footer.addStretch(1)
@@ -187,8 +189,8 @@ class ChatDialog(QDialog):
 
     def _update_conn_toggle_text(self, expanded):
         state = "已配置" if self.is_configured() else "未配置"
-        arrow = "▾" if expanded else "▸"
-        self.conn_toggle.setText(f"连接设置 · {state} {arrow}")
+        action = "收起" if expanded else "展开"
+        self.conn_toggle.setText(f"{action}连接设置 · {state}")
         self._sync_submit_style()
 
     def set_connection_expanded(self, expanded):
@@ -204,32 +206,17 @@ class ChatDialog(QDialog):
         if not self.history:
             self.transcript.clear()
             return
-        _, surface, border, ink, muted, *_ = PALETTES[self._theme]
-        tok = TOKENS[self._theme]
-        user_bg = tok["info_bg"]
-        bot_bg = "#ebe2f5" if self._theme == "light" else surface
+        _, _, _, ink, muted, violet, *_ = PALETTES[self._theme]
         blocks = []
         for msg in self.history:
             safe = html.escape(msg["content"]).replace("\n", "<br>")
-            if msg["role"] == "user":
-                blocks.append(
-                    f'<table width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:12px;">'
-                    f'<tr><td align="right">'
-                    f'<table cellspacing="0" cellpadding="9"'
-                    f' style="background-color:{user_bg}; border:1px solid {border};">'
-                    f'<tr><td style="color:{ink}; font-size:13px;">{safe}</td></tr>'
-                    f'</table></td></tr></table>'
-                )
-            else:
-                blocks.append(
-                    f'<table width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:12px;">'
-                    f'<tr><td align="left">'
-                    f'<div style="color:{muted}; font-size:11px; margin-bottom:3px;">Gemini</div>'
-                    f'<table cellspacing="0" cellpadding="9"'
-                    f' style="background-color:{bot_bg}; border:1px solid {border};">'
-                    f'<tr><td style="color:{ink}; font-size:13px;">{safe}</td></tr>'
-                    f'</table></td></tr></table>'
-                )
+            mine = msg["role"] == "user"
+            align, speaker, accent = ("right", "我", muted) if mine else ("left", "Gemini", violet)
+            blocks.append(
+                f'<p align="{align}" style="margin:0 0 4px; color:{accent}; font-size:12px; '
+                f'font-weight:600;">{speaker}</p>'
+                f'<p align="{align}" style="margin:0 0 16px; color:{ink}; font-size:14px;">{safe}</p>'
+            )
         self.transcript.setHtml("".join(blocks))
         bar = self.transcript.verticalScrollBar()
         bar.setValue(bar.maximum())
@@ -357,8 +344,12 @@ class ChatDialog(QDialog):
         self.retry.hide()
         self.set_connection_expanded(False)
         self._set_status("已回复")
+        from pet_behavior import chat_reaction
+        cue, track = chat_reaction(text, getattr(getattr(self.pet, "pack", None), "tracks", ()))
+        if hasattr(self.pet, "record_companion"):
+            self.pet.record_companion("chat", cue=cue, track=track)
         if self.pet.isVisible() and not self.pet.dock and self.pet.gesture is None:
-            self.pet.start_interaction("happy")
+            self.pet.start_chat_reaction(track)
 
     def hideEvent(self, event):
         self.key.clear()

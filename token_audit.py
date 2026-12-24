@@ -90,7 +90,7 @@ def matched_time(raw, identity, now):
         return None
 
 
-def read_one(path, now):
+def read_one(path, now, cancelled=None):
     if path.is_symlink():
         raise ValueError
     rows = []
@@ -105,6 +105,8 @@ def read_one(path, now):
         if len(ids) != 1 or not ids[0][0]:
             raise ValueError
         for idx, raw in db.execute("SELECT idx, CASE WHEN length(data)<=67108864 THEN data END FROM gen_metadata"):
+            if cancelled is not None and cancelled.is_set():
+                return []
             try:
                 identity, usage, first = generation(raw)
                 if type(idx) is not int or idx < 0:
@@ -180,7 +182,7 @@ def aggregate(rows, local_day=None):
             "undated": dict(unknown)}
 
 
-def audit(folder):
+def audit(folder, cancelled=None):
     if not folder.is_dir():
         raise FileNotFoundError("未发现应用会话目录")
     now = time.time()
@@ -188,10 +190,14 @@ def audit(folder):
     paths = sorted(folder.glob("*.db"))
     failed = 0
     for path in paths:
+        if cancelled is not None and cancelled.is_set():
+            return None
         try:
-            rows.extend(read_one(path, now))
+            rows.extend(read_one(path, now, cancelled))
         except (OSError, sqlite3.Error, ValueError):
             failed += 1
+    if cancelled is not None and cancelled.is_set():
+        return None
     return dict(aggregate(rows), files=len(paths), read=len(paths)-failed, failed=failed,
                 scanned_at=datetime.now().isoformat(timespec="seconds"))
 

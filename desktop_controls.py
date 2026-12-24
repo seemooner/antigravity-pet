@@ -13,6 +13,8 @@ from PySide6.QtWidgets import (
 )
 
 from fullscreen_yield import FullscreenYieldController, is_pet_monitor_fullscreen
+from focus_session import FocusSession
+from care import Care
 from legacy_history_import import import_bailong_history, preview_bailong_history
 import login_start
 from pet_preferences import ACTIVITY_LEVELS, PET_SIZES, REFRESH_MINUTES
@@ -72,6 +74,7 @@ class SettingsDialog(QDialog):
         self.theme.addItem("浅薰衣草", "light")
 
         self.top = StyledCheckBox("角色保持置顶")
+        self.follow_cursor = StyledCheckBox("视线跟随附近的鼠标")
         self.peek = StyledCheckBox("贴边时随机探头")
         self.fullscreen_yield = StyledCheckBox("全屏应用时自动让位")
 
@@ -86,7 +89,7 @@ class SettingsDialog(QDialog):
 
         self._themed_controls = (
             self.pet_size, self.activity, self.theme, self.refresh,
-            self.top, self.peek, self.fullscreen_yield, self.autostart, self.hidden,
+            self.top, self.peek, self.follow_cursor, self.fullscreen_yield, self.autostart, self.hidden,
         )
 
         self.error = QLabel()
@@ -130,7 +133,13 @@ class SettingsDialog(QDialog):
         header.setSpacing(4)
         title = QLabel("桌宠设置")
         title.setObjectName("dialogTitle")
-        subtitle = QLabel("外观、桌面行为与数据迁移")
+        descriptions = (
+            "调整角色大小、配色和桌面互动方式",
+            "设置额度刷新频率和开机启动方式",
+            "先预览旧版数据，确认后再导入",
+        )
+        subtitle = QLabel(descriptions[0])
+        self.tabs.currentChanged.connect(lambda index: subtitle.setText(descriptions[index]))
         subtitle.setObjectName("dialogSubtitle")
         header.addWidget(title)
         header.addWidget(subtitle)
@@ -156,20 +165,22 @@ class SettingsDialog(QDialog):
         form = QFormLayout()
         form.setHorizontalSpacing(20)
         form.setVerticalSpacing(12)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        form.addRow(_form_label("角色尺寸"), self.pet_size)
+        size_label = _form_label("角色尺寸")
+        size_label.setMinimumWidth(size_label.fontMetrics().horizontalAdvance("额度自动刷新"))
+        form.addRow(size_label, self.pet_size)
         form.addRow(_form_label("待机活跃度"), self.activity)
         form.addRow(_form_label("星盘配色"), self.theme)
         layout.addLayout(form)
 
-        layout.addSpacing(4)
         layout.addWidget(_divider())
-        layout.addSpacing(2)
 
         toggles = QVBoxLayout()
-        toggles.setSpacing(8)
+        toggles.setSpacing(10)
         toggles.addWidget(self.top)
         toggles.addWidget(self.peek)
+        toggles.addWidget(self.follow_cursor)
         toggles.addWidget(self.fullscreen_yield)
         yield_hint = _hint("仅在角色所在屏幕有全屏应用时让位")
         yield_hint.setContentsMargins(31, 0, 0, 0)
@@ -188,16 +199,15 @@ class SettingsDialog(QDialog):
         form = QFormLayout()
         form.setHorizontalSpacing(20)
         form.setVerticalSpacing(12)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
         form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         form.addRow(_form_label("额度自动刷新"), self.refresh)
         layout.addLayout(form)
 
-        layout.addSpacing(4)
         layout.addWidget(_divider())
-        layout.addSpacing(2)
 
         toggles = QVBoxLayout()
-        toggles.setSpacing(8)
+        toggles.setSpacing(10)
         toggles.addWidget(self.autostart)
         self.autostart_hint.setContentsMargins(31, 0, 0, 0)
         toggles.addWidget(self.autostart_hint)
@@ -215,10 +225,10 @@ class SettingsDialog(QDialog):
         layout.setSpacing(12)
         layout.addWidget(self._migration_card(
             "导入旧版设置",
-            "读取旧版 JSON 配置文件，先预览可迁移项并确认后再应用",
+            "从 JSON 文件中选择要沿用的设置",
             self.import_button,
         ))
-        history_desc = "以只读方式读取白龙 SQLite 额度记录，去重压缩并预览后再合并"
+        history_desc = "只读打开白龙 SQLite 记录，去重后合并至本机"
         if not self.history_import_button.isEnabled():
             history_desc += "（当前为本地演示模式，未启用额度历史）"
         layout.addWidget(self._migration_card(
@@ -265,6 +275,7 @@ class SettingsDialog(QDialog):
         self.theme.setCurrentIndex(max(0, self.theme.findData(options.theme)))
         self.top.setChecked(options.always_on_top)
         self.peek.setChecked(options.random_peek)
+        self.follow_cursor.setChecked(options.follow_cursor)
         self.fullscreen_yield.setChecked(options.fullscreen_yield)
         self.refresh.setCurrentIndex(max(0, self.refresh.findData(options.refresh_minutes)))
         self.installed = login_start.managed_executable()
@@ -297,6 +308,7 @@ class SettingsDialog(QDialog):
             activity=self.activity.currentData(),
             always_on_top=self.top.isChecked(),
             random_peek=self.peek.isChecked(),
+            follow_cursor=self.follow_cursor.isChecked(),
             fullscreen_yield=self.fullscreen_yield.isChecked(),
             refresh_minutes=self.refresh.currentData(),
             start_hidden=self.hidden.isChecked(),
@@ -490,13 +502,16 @@ class DesktopControls:
         self.tray = None
         self.menu = None
         self._settings = None
+        self.companion = None
         self.chat = None
         self.tokens = None
+        self.focus_session = FocusSession(self)
         self.fullscreen_controller = FullscreenYieldController(
             enabled=preferences.options.fullscreen_yield,
             user_hidden=preferences.options.start_hidden,
         )
         self._fullscreen_probe = is_pet_monitor_fullscreen
+        self.care = Care(self)
         self.fullscreen_timer = QTimer(pet)
         self.fullscreen_timer.setInterval(1500)
         self.fullscreen_timer.timeout.connect(self.poll_fullscreen)
@@ -525,15 +540,65 @@ class DesktopControls:
             self.tray.show()
 
     def refresh_menu(self):
+        # QMenu.clear() drops the actions, but nested menus remain children.
+        for child in self.menu.findChildren(QMenu, options=Qt.FindDirectChildrenOnly):
+            child.setParent(None)
+            child.deleteLater()
         self.menu.clear()
         self.menu.setStyleSheet(menu_style(self.preferences.options.theme))
         self.pet.populate_menu(self.menu, from_tray=True)
 
+    def appearance_menu(self, parent):
+        menu = parent.addMenu("外观")
+        options = self.preferences.options
+        menu.setStyleSheet(menu_style(options.theme))
+        menu.setEnabled(self._settings is None or not self._settings.isVisible())
+
+        def open_wardrobe():
+            from wardrobe import Wardrobe
+            dialog = Wardrobe(self.pet)
+            try:
+                dialog.exec()
+            finally:
+                dialog.deleteLater()
+
+        menu.addAction("星穹衣橱…", open_wardrobe)
+        menu.addSeparator()
+
+        def choose(**changes):
+            if self.preferences.save(replace(self.preferences.options, **changes)):
+                self.apply_options()
+            else:
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.warning(self.pet, "外观", "无法保存外观设置。")
+
+        for key, choices in (
+            ("theme", (("深色", "dark"), ("浅色", "light"))),
+            ("pet_size", (("标准 · 256 px", 256), ("放大 · 320 px", 320))),
+        ):
+            for label, value in choices:
+                action = menu.addAction(label)
+                action.setCheckable(True)
+                action.setChecked(getattr(options, key) == value)
+                action.triggered.connect(lambda _, k=key, v=value: choose(**{k: v}))
+            menu.addSeparator()
+        capsule = menu.addAction("桌面显示额度胶囊")
+        capsule.setCheckable(True)
+        capsule.setChecked(options.show_capsule)
+        capsule.triggered.connect(lambda checked: choose(show_capsule=checked))
+        menu.addAction("恢复默认外观", lambda: choose(theme="dark", pet_size=256, show_capsule=True, costume="original", match_colors=True))
+
     def apply_options(self):
         pet = self.pet
         options = self.preferences.options
+        from wardrobe import wear
+        if not wear(pet, options.costume, options.match_colors):
+            wear(pet, "original", False)
         pet.set_pet_size(options.pet_size)
         pet.idle_policy.set_activity(options.activity)
+        pet.attention.clear()
+        if not options.follow_cursor and pet.action in ("gaze_left", "gaze_right"):
+            pet.interrupt_ambient()
         was_visible = pet.isVisible()
         if bool(pet.windowFlags() & Qt.WindowStaysOnTopHint) != options.always_on_top:
             if pet.dock:
@@ -545,6 +610,12 @@ class DesktopControls:
             self.menu.setStyleSheet(menu_style(options.theme))
         if pet._quota_ui is not None:
             pet.quota_ui.set_theme(options.theme)
+        if hasattr(pet, "stars"):
+            for surface in pet.stars.windows.values():
+                surface.setWindowFlag(Qt.WindowStaysOnTopHint, options.always_on_top)
+            pet.stars.place()
+        if self.companion is not None:
+            self.companion.apply_theme(options.theme)
         if pet.quota_client:
             periodic = pet.quota_client.periodic
             periodic.stop()
@@ -616,7 +687,23 @@ class DesktopControls:
         self.reveal()
         self.pet.note("desktop_find", screen=screen.name())
 
+    def open_book(self):
+        from book_dialog import BookDialog
+        dialog = BookDialog(self.pet)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
+    def open_companion(self):
+        if self.companion is None:
+            from companion_dialog import CompanionDialog
+            self.companion = CompanionDialog(self.pet)
+        self.companion.open_current()
+
     def open_tokens(self):
+        if getattr(self.pet, "stars", None):
+            return self.pet.stars.open(2)
         if self.tokens is None:
             from token_panel import TokenDialog
             self.tokens = TokenDialog(self.pet)
@@ -642,7 +729,12 @@ class DesktopControls:
 
     def close(self):
         self.fullscreen_timer.stop()
+        self.focus_session.close()
+        self.care.timer.stop()
+        if self.companion is not None:
+            self.companion.close()
         if self.tokens is not None:
+            self.tokens.shutdown()
             self.tokens.close()
         if self.chat is not None:
             self.chat.close()

@@ -1,12 +1,12 @@
 [CmdletBinding()]
 param(
     [string] $PythonPath = '.venv/Scripts/python.exe',
-    [string] $Version = '1.3.0-local',
-    [string] $AssetPack = 'out/v02-assets-320-full',
+    [string] $Version = '1.9.1-local',
+    [string] $AssetPack = 'out/v184-final/package/AntigravityPet/assets',
     [switch] $Sign,
     [string] $Thumbprint,
     [uri] $TimestampUrl,
-    [string] $Output = 'out/v130-local'
+    [string] $Output = 'out/v19-final'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -25,7 +25,20 @@ try {
     $package = (New-Item -ItemType Directory -Path (Join-Path $outputPath 'package')).FullName
     $spec = (New-Item -ItemType Directory -Path (Join-Path $outputPath 'spec')).FullName
     $manifest = Join-Path $outputPath 'build.json'
-    & $python tools/build_manifest.py $assets $Version $manifest
+    $snapshotAssets = $assets
+    if ($Version -in '1.9.0-local','1.9.1-local') {
+        $snapshotAssets = (New-Item -ItemType Directory -Path "$package/AntigravityPet-assets").FullName
+        foreach ($file in 'index.json','frames.bin','pose-transitions.json') {
+            Copy-Item -LiteralPath "$assets/$file" -Destination $snapshotAssets
+        }
+        & $python tools/compact_wardrobe.py $assets $snapshotAssets
+        if ($LASTEXITCODE) { throw 'Costume roundtrip failed.' }
+        $poses = New-Item -ItemType Directory -Path "$snapshotAssets/v19-poses"
+        foreach ($i in 0..3) {
+            Copy-Item -LiteralPath "out/v19-poses/$i.png" -Destination $poses.FullName
+        }
+    }
+    & $python tools/build_manifest.py $snapshotAssets $Version $manifest
     if ($LASTEXITCODE) { throw 'Input snapshot failed.' }
     $prevErrorAction = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -39,9 +52,14 @@ try {
     if ($LASTEXITCODE) { throw "PyInstaller failed. See $outputPath/build.log." }
 
     $app = Join-Path $package 'AntigravityPet'
-    $destination = (New-Item -ItemType Directory -Path (Join-Path $app 'assets')).FullName
-    foreach ($file in ('index.json', 'frames.bin', 'pose-transitions.json')) {
-        Copy-Item -LiteralPath (Join-Path $assets $file) -Destination $destination
+    $destination = Join-Path $app 'assets'
+    if ($Version -in '1.9.0-local','1.9.1-local') {
+        [IO.Directory]::Move($snapshotAssets, $destination)
+    } else {
+        New-Item -ItemType Directory -Path $destination | Out-Null
+        foreach ($file in 'index.json','frames.bin','pose-transitions.json') {
+            Copy-Item -LiteralPath "$assets/$file" -Destination $destination
+        }
     }
     & $python tools/build_manifest.py $destination $Version $manifest
     if ($LASTEXITCODE) { throw 'Build inputs changed.' }

@@ -132,7 +132,7 @@ class ActionMachine:
         self._move_at(position, now)
         return True
 
-    def release(self, gesture: int | None, position: Point | None = None) -> bool:
+    def release(self, gesture: int | None, position: Point | None = None, *, docking=False) -> bool:
         """End this input round; final coordinates cover a coalesced last move."""
         if gesture is None or gesture != self._gesture:
             return False
@@ -144,7 +144,7 @@ class ActionMachine:
         if self._phase == Phase.ARMED:
             self._begin(Action.INTERACTION, Phase.PLAYING, now, self._interaction_ms)
         else:
-            self._begin(Action.LAND, Phase.LANDING, now, self._land_ms,
+            self._begin(Action.LAND, Phase.LANDING, now, min(90,self._land_ms) if docking else self._land_ms,
                         land_from=self._progress(now))
         return True
 

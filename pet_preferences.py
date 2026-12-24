@@ -6,6 +6,7 @@ from PySide6.QtCore import QSettings, QStandardPaths
 
 
 REFRESH_MINUTES = (0, 5, 10, 15, 30)
+COSTUMES = ("rainbow", "carbon", "volt", "original", "soda")
 PET_SIZES = (256, 320)
 ACTIVITY_LEVELS = ("quiet", "standard", "lively")
 
@@ -21,6 +22,12 @@ class DesktopOptions:
     pet_size: int = 256
     activity: str = "standard"
     fullscreen_yield: bool = True
+    follow_cursor: bool = True
+    greetings: bool = False
+    care_minutes: int = 0
+    costume: str = "original"
+    match_colors: bool = True
+    show_capsule: bool = True
 
 
 class Preferences:
@@ -32,7 +39,13 @@ class Preferences:
         minutes = self.store.value("quota/refresh_minutes", 5)
         raw_size = self.store.value("appearance/pet_size", 256)
         raw_activity = self.store.value("character/activity", "standard")
+        from care import INTERVALS
+        interval = str(self.store.value("care/minutes", 0))
+        costume = self.store.value("appearance/costume", "original")
         self.options = DesktopOptions(
+            costume=costume if costume in COSTUMES else "original",
+            match_colors=self.bool_value("appearance/match_colors", True),
+            show_capsule=self.bool_value("appearance/show_capsule", True),
             theme=theme if theme in ("dark", "light") else "dark",
             always_on_top=self.bool_value("desktop/always_on_top", True),
             random_peek=self.bool_value("desktop/random_peek", True),
@@ -41,6 +54,9 @@ class Preferences:
             quota_group=self.store.value("quota/group", "", type=str),
             pet_size=next((value for value in PET_SIZES if str(value) == str(raw_size)), 256),
             activity=raw_activity if raw_activity in ACTIVITY_LEVELS else "standard",
+            greetings=self.bool_value("care/greetings", False),
+            care_minutes=next((m for m in INTERVALS if interval == str(m)), 0),
+            follow_cursor=self.bool_value("character/follow_cursor", True),
             fullscreen_yield=self.bool_value("desktop/fullscreen_yield", True),
         )
 
@@ -54,7 +70,11 @@ class Preferences:
             ("desktop/random_peek", options.random_peek), ("quota/refresh_minutes", options.refresh_minutes),
             ("system/start_hidden", options.start_hidden), ("quota/group", options.quota_group),
             ("appearance/pet_size", options.pet_size), ("character/activity", options.activity),
+            ("appearance/costume", options.costume), ("appearance/match_colors", options.match_colors),
+            ("appearance/show_capsule", options.show_capsule),
             ("desktop/fullscreen_yield", options.fullscreen_yield),
+            ("character/follow_cursor", options.follow_cursor),
+            ("care/greetings", options.greetings), ("care/minutes", options.care_minutes),
         ):
             self.store.setValue(key, value)
         self.store.sync()

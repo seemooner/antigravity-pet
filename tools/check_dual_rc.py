@@ -20,7 +20,7 @@ def bounds(hwnd):
 def center(rect):
     x,y,r,b=rect
     return (x+r)//2,(y+b)//2
-def test(exe,root):
+def test(exe,root,costume=None):
     screens=sorted(agent("list-displays"),key=lambda x:x["bounds"]["x"])
     assert len(screens)==2 and screens[0]["scale"]!=screens[1]["scale"]
     a,b=[x["bounds"] for x in screens]
@@ -32,6 +32,8 @@ def test(exe,root):
     pt=POINT()
     u.GetCursorPos(c.byref(pt))
     log=root/"diagnostics.jsonl"
+    if costume:
+        (root/"settings.ini").write_text(f"[appearance]\ncostume={costume}\n","ascii")
     proc=subprocess.Popen([str(exe),"--demo-quota","--preferences",str(root/"settings.ini"),
                           "--trace",str(root/"trace.jsonl"),"--diagnostics",str(log)])
     try:
@@ -51,15 +53,22 @@ def test(exe,root):
         hwnd,=found
         initial=center(bounds(hwnd))[0]>=seam
         moves=[]
-        for i in range(20):
+        for i in range(3 if costume else 20):
             for right in (not initial,initial):
                 moves.append((seam+(690 if right else -630),y+(i%5-2)*35,(220,390,610)[i%3]))
         moves.extend([(seam-5,y-90,550),(seam+5,y+90,550)])
         for i,(tx,ty,ms) in enumerate(moves):
             x0,y0=center(bounds(hwnd))
             if u.WindowFromPoint(POINT(x0,y0))!=hwnd: raise RuntimeError("Target obscured")
+            agent("mouse-move","--headed",f"--xy={x0},{y0}")
+            time.sleep(.12)
+            current=POINT()
+            if not u.GetCursorPos(c.byref(current)) or (current.x,current.y)!=(x0,y0):
+                raise RuntimeError("Pointer moved before press")
+            if u.WindowFromPoint(current)!=hwnd:
+                raise RuntimeError("Target changed before press")
             agent("drag","--headed",f"--from-xy={x0},{y0}",f"--to-xy={tx},{ty}","--duration",str(ms),"--drop-delay","80")
-            time.sleep(.4 if i>=40 else .19)
+            time.sleep(.4 if i>=len(moves)-2 else .19)
             box=bounds(hwnd)
             x,y1=center(box)
             size=round(256*screens[int(tx>=seam)]["scale"])
@@ -70,13 +79,18 @@ def test(exe,root):
         time.sleep(1)
         trace=[json.loads(line) for line in (root/"trace.jsonl").read_text("utf8").splitlines()]
         gestures=lambda key:[e["gesture"] for e in trace if e["event"]==key]
-        assert len(gestures("press"))==42 and gestures("press")==gestures("release")
+        assert len(gestures("press"))==len(moves) and gestures("press")==gestures("release")
         assert not any(e["event"]=="dock_phase" for e in trace)
-        print("PASS 42 paired drags, no false docking")
+        print("PASS",costume,len(moves),"paired drags, no false docking")
     finally:
         if proc.poll() is None and log.exists():
             close(log)
             proc.wait(10)
         agent("mouse-move","--headed",f"--xy={pt.x},{pt.y}")
 if __name__=="__main__":
-    test(Path(sys.argv[1]).resolve(),Path(sys.argv[2]).resolve())
+    exe, folder = (Path(arg).resolve() for arg in sys.argv[1:3])
+    if "--wardrobe" in sys.argv:
+        for costume in ("original","rainbow","carbon","volt","soda"):
+            test(exe,folder/costume,costume)
+    else:
+        test(exe,folder)

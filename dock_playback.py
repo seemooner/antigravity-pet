@@ -41,6 +41,11 @@ class DockPlayback:
         enter = f"edge_enter_{self.side}"
         peek = f"edge_peek_{self.side}"
         elapsed = max(0, now_ms - self.started)
+        if getattr(self,"compact",False):
+            elapsed *= 2.5
+            if elapsed>=SLIDE_MS:
+                elapsed += tracks[enter].ends[-1]
+            elapsed=int(elapsed)
         if elapsed < SLIDE_MS:
             progress = elapsed / SLIDE_MS
             shift = progress * progress * (3 - 2 * progress)

@@ -1,5 +1,6 @@
 """Antigravity desktop pet."""
 import argparse
+from datetime import date
 import json
 from pathlib import Path
 import sys
@@ -10,6 +11,8 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 from action_state import Action, ActionMachine, Phase
+from companion_state import MILESTONES, CompanionStore, resolve_stage, tune_tap_feedback
+from companion_personal import Personalization, ReactionBubble, reaction
 from diagnostics import TITLE, VERSION, journal
 from desktop_controls import DesktopControls
 from dock_playback import DockPlayback, SIDES, SLIDE_MS, supports_docking
@@ -17,6 +20,9 @@ from drag_position import clamp_origin, physical_point, shared_sides
 from edge_dock import DockPhase, EdgeDockPolicy, PlaybackIntent
 from frame_clock import next_delay
 from idle_policy import IdlePolicy
+from mood_expression import draw_expression
+from pupil_follow import Pupils, centres
+from pet_behavior import Attention, Gaze, Mood, pose, tap_region, tap_track
 from PySide6.QtGui import QCursor
 from gesture_policy import GesturePolicy
 from motion import FrameBuffer, MotionPack
@@ -34,6 +40,8 @@ LOOPS = {"idle", "hold"}
 LAND_DESCENT_FRAMES = 20
 DOCK_TRIGGER_PX = 16
 INTERACTIONS = {
+    "stretch_rub": "伸懒腰·揉眼睛",
+    "desk": "趴桌", "rub": "揉眼睛", "drink": "喝饮料", "wave_both": "双手挥手",
     "blink": "眨眼", "ear_twitch": "抖耳", "wave": "招手", "pat": "摸头",
     "happy": "开心", "shy": "害羞", "tail_glance": "回头看尾巴",
     "stretch": "伸懒腰", "yawn": "打哈欠", "gaze_left": "看左侧", "gaze_right": "看右侧",
@@ -42,13 +50,19 @@ INTERACTIONS = {
 
 class Pet(QWidget):
     def __init__(self, pack, trace=None, entries=None, *, live_quota=False, history_path=None,
-                 preferences=None):
+                 preferences=None, companion_path=None):
         super().__init__(None, Qt.FramelessWindowHint | Qt.Window | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle(TITLE)
         self.setFixedSize(256, 256)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.pack = pack
+        self.base_pack = self.pack = pack
+        self.costume_timer = QTimer(self)
+        self.costume_timer.setSingleShot(True)
+        self.costume_timer.timeout.connect(self.update)
+        self.costume_start = None
+        self.costume = "original"
+        self.costume_accent = None
         self.trace = trace
         self.paint_samples = None
         self.preferences = preferences
@@ -64,8 +78,17 @@ class Pet(QWidget):
         self.dock_phase = None
         self.slide = 0.0
         self.manual = None
+        self.chat_animation_id = None
         self.ambient_id = None
         self.idle_policy = IdlePolicy()
+        self.mood = Mood(self.now_ms)
+        self.attention = Attention()
+        self.gaze = None
+        self.pupils = Pupils()
+        self.gaze_sample_at = 0
+        self.press_region = None
+        self.last_chat_cue = None
+        self.last_tap_track = None
         self.ambient_enabled = True
         self.hold_armed_pose = False
         self.dock_sides = tuple(side for side in SIDES if supports_docking(pack.tracks, (side,)))
@@ -90,6 +113,7 @@ class Pet(QWidget):
         self.mix = 1.0
         self.first_entry_ready = False
         self.changed = 0
+        self.settle_y = 0.
         self.action = None
         self.track_started = time.perf_counter()
         self.machine = ActionMachine(drag_threshold=QApplication.startDragDistance(), clock=self.now_ms,
@@ -100,6 +124,18 @@ class Pet(QWidget):
         self.timer.timeout.connect(self.update_frame)
         self.timer.setSingleShot(True)
         self.closing = False
+        resolved_companion = (
+            Path(companion_path) if companion_path is not None
+            else (preferences.path.parent / "companion-state-v1.json" if preferences is not None else None)
+        )
+        self.companion = CompanionStore(resolved_companion)
+        self.personal = Personalization(resolved_companion)
+        from memory_book import MemoryBook
+        self.book = MemoryBook(resolved_companion)
+        self.book.restore(self.mood)
+        self.reaction_bubble = None
+        self.last_reaction = None
+        self.companion.record_presence()
         self.sync_action()
         self.buffer.get(0)  # Decode the first pose while the tray is being prepared.
         if preferences:
@@ -147,12 +183,22 @@ class Pet(QWidget):
         if track != self.action:
             previous = self.presented[:2] if self.presented else None
             self.entry = self.entry_map.find(previous, track) if self.entry_map else None
+            self.settle_y = 0.
+            if previous and not self.entry and not dock_frame:
+                source, index = previous
+                if source in ("desk", "rub", "stretch_rub", "drink", "wave_both") or track in ("desk", "rub", "stretch_rub", "drink", "wave_both"):
+                    ends = self.pack.tracks[source].ends
+                    phase = (ends[index-1] if index else 0)/ends[-1]
+                    # Align the eye line on interruption without blending incompatible hands.
+                    self.settle_y = max(-18., min(18., pose(source, phase)[1]))
             self.source_frame = self.presented if self.entry else None
             self.source_surface = self.composite if self.entry else None
             self.first_entry_ready = False
             self.mix = 0.0 if self.entry else 1.0
             if track == "idle":
                 self.idle_policy.reset()
+            elif state.action == Action.LIFT:
+                self.mood.respond("lift")
             self.action = track
             self.track_started = time.perf_counter()
             self.buffer.select(track)
@@ -197,13 +243,17 @@ class Pet(QWidget):
         self.wake()
 
     def interrupt_ambient(self):
+        self.gaze = None
         if self.ambient_id is not None:
             self.machine.finish_playback(self.ambient_id)
             self.ambient_id = None
 
     def hideEvent(self, event):
+        self.pupils.clear()
+        self.dismiss_reaction()
         self.interrupt_ambient()
         self.idle_policy.reset()
+        self.attention.clear()
         self.timer.stop()
         super().hideEvent(event)
 
@@ -222,21 +272,72 @@ class Pet(QWidget):
         else:
             self.timer.start(max(1, delay))
 
+    def follow_pointer(self):
+        now = self.now_ms()
+        if now < self.gaze_sample_at:
+            return None
+        self.gaze_sample_at = now + 65
+        if self.preferences and not self.preferences.options.follow_cursor:
+            self.attention.clear()
+            return None
+        cursor = QCursor.pos()
+        if not self.screen().geometry().contains(cursor):
+            self.attention.clear()
+            return None
+        delta = cursor - self.geometry().center()
+        track = self.attention.sample(now, delta.x(), delta.y(), self.width(), self.idle_policy.activity)
+        return track if track in self.pack.tracks else None
+
+    def advance_gaze(self, state):
+        if not self.gaze:
+            return
+        if state.animation_id != self.ambient_id or state.action != Action.INTERACTION:
+            self.gaze = None
+            return
+        cursor = QCursor.pos()
+        delta = cursor - self.geometry().center()
+        if (not self.ambient_enabled or not self.screen().geometry().contains(cursor)
+                or self.dock or (self._quota_ui and self._quota_ui.detail.isVisible())
+                or (self.preferences and not self.preferences.options.follow_cursor)):
+            self.gaze.returning = True
+        x = self.gaze.advance(self.now_ms(), delta.x(), delta.y(), self.width())
+        if x is None:
+            self.interrupt_ambient()
+        elif abs(x) > .02:
+            side = "left" if x < 0 else "right"
+            name = "gaze_" + side
+            if name in self.pack.tracks:
+                self.manual = self.ambient_id, name
+                self.attention.last = side
+            else:
+                self.gaze.returning = True
+
     def update_frame(self):
         if self.closing or not self.isVisible():
             return
         state = self.machine.update()
+        self.advance_gaze(state)
         if (self.ambient_enabled and state.phase == Phase.IDLE and self.action == "idle" and not self.dock
                 and not self.drop_target and self.gesture is None):
             elapsed = (time.perf_counter() - self.track_started) * 1000
             duration = self.pack.tracks["idle"].ends[-1]
-            if elapsed >= (self.idle_policy.loop + 1) * duration:
-                dx = QCursor.pos().x() - self.geometry().center().x()
-                direction = "left" if dx < -80 else "right" if dx > 80 else None
-                track = self.idle_policy.sample(elapsed, duration, direction, self.pack.tracks)
-                if track and not (self._quota_ui and self._quota_ui.detail.isVisible()):
-                    self.start_interaction(track)
+            blocked = self._quota_ui and self._quota_ui.detail.isVisible()
+            focusing = (self.controls and self.controls.focus_session.state.kind == "专注"
+                        and self.controls.focus_session.alarm.isActive())
+            if blocked or focusing:
+                self.attention.clear()
+            else:
+                track = self.follow_pointer()
+                if track is None and elapsed >= (self.idle_policy.loop + 1) * duration:
+                    track = self.mood.sample_idle(self.idle_policy, elapsed, duration, self.pack.tracks)
+                if track:
+                    self.start_interaction(track, manual=False)
                     self.ambient_id = self.machine.update().animation_id
+                    if track in ("gaze_left", "gaze_right"):
+                        now = self.now_ms()
+                        self.gaze = Gaze(now, now, now)
+                        self.machine.set_interaction_duration(self.ambient_id, 4000)
+                        self.mood.respond("gaze")
                     self.note("ambient", track=track)
         if state.action in (Action.LIFT, Action.HOVER):
             self.gesture_policy.cancel_feedback()
@@ -291,25 +392,63 @@ class Pet(QWidget):
                 lift = state.land_from_lift_progress
                 start = (1 - lift) * descent
             elapsed = start + state.progress * (track.ends[-1] - start)
-        if not dock_frame:
+        if self.gaze and action in ("gaze_left", "gaze_right"):
+            # Both clips share a neutral start. Reverse through that pose
+            # instead of jumping straight from one extreme to the other.
+            elapsed = abs(self.gaze.position) * track.ends[-1] * .43
+            index = track.frame_at(elapsed)
+            delay = 16 if abs(self.gaze.position - self.gaze.target) > .02 or self.gaze.returning else 33
+        elif not dock_frame:
             index = track.frame_at(elapsed, action in LOOPS)
             if amount < 1:
                 delay = 8
             else:
                 delay = next_delay(track.ends, index, elapsed, loop=action in LOOPS,
                                    start=start, blend_ms=self.entry.blend_ms if self.entry else 0)
+        eyes = ()
+        if (self.ambient_enabled and (action == "idle" or self.gaze)
+                and not self.dock and self.gesture is None and not self.drop_target
+                and self.idle_policy.activity != "quiet"
+                and not (self._quota_ui and self._quota_ui.detail.isVisible())
+                and (not self.preferences or self.preferences.options.follow_cursor)):
+            eyes = centres(action, (track.ends[index-1] if index else 0) / track.ends[-1])
+        if self.settle_y and index and track.ends[index-1] >= 180:
+            self.settle_y = 0.
+        before = self.pupils.offsets
+        point = None
+        if eyes:
+            cursor = QCursor.pos()
+            if self.screen().geometry().contains(cursor):
+                pos = self.mapFromGlobal(cursor)
+                point = (pos.x()*320/self.width(), pos.y()*320/self.width())
+        self.pupils.advance(self.now_ms(), eyes, point)
         self.schedule(delay)
-        if self.frame and self.frame[:2] == (action, index):
-            if amount != self.mix or slide_changed:
+        articulated = False
+        if self.costume != "original":
+            from costume_motion import RIGGED
+            articulated = action in RIGGED
+        if articulated:
+            from wardrobe import pose
+            image, moved = pose(self, action, index, point)
+        if self.frame and self.frame[:2] == (action, index) and not (articulated and moved):
+            if amount != self.mix or slide_changed or self.gaze or before != self.pupils.offsets:
                 self.mix = amount
                 self.update()
             return
-        pixels = self.buffer.get(index)
+        if articulated:
+            pixels = b""
+        elif self.frame is None and getattr(self, "switching_costume", False):
+            # Avoid a blank pet while the replacement buffer warms up.
+            pixels = self.pack.decode(action, index)
+        else:
+            pixels = self.buffer.get(index)
+        self.switching_costume = False
         if pixels is None:
             self.schedule(2)
             return
         _, _, x, y, w, h, _ = track.frames[index]
-        image = QImage(pixels, w, h, w * 4, QImage.Format_RGBA8888_Premultiplied) if pixels else QImage()
+        if not articulated:
+            image = QImage(pixels, w, h, w * 4, QImage.Format_RGBA8888_Premultiplied) if pixels else QImage()
         first = not self.frame or self.frame[0] != action
         self.frame = (action, index, image, pixels, (x, y, w, h))
         self.first_entry_ready = True
@@ -326,6 +465,10 @@ class Pet(QWidget):
         scale = side / self.pack.size
         dx = (self.width() - side) / 2 + self.width() * track.offset[0]
         dy = self.height() - side + self.height() * track.offset[1]
+        if self.settle_y and action == self.action:
+            elapsed = track.ends[frame[1]-1] if frame[1] else 0
+            t = max(0., 1-elapsed/180)
+            dy += self.settle_y*t*t*(3-2*t)*self.height()/320
         return QRectF(dx + x * scale, dy + y * scale, w * scale, h * scale)
 
     def bridge_image(self, target):
@@ -356,8 +499,19 @@ class Pet(QWidget):
         painter = QPainter(self)
         painter.setCompositionMode(QPainter.CompositionMode_Source)
         painter.fillRect(self.rect(), Qt.transparent)
+        if self.dock and hasattr(self,"stars") and self.dock_phase!="slide":
+            painter.end()
+            return
         painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        if self.costume_start is not None:
+            # A brief ease-in keeps a single silhouette, including during hand poses.
+            t = min(1., max(0., (self.now_ms() - self.costume_start) / 165))
+            if t >= 1 or self.dock:
+                self.costume_start = None
+            else:
+                painter.setOpacity(.80 + .20 * t*t*(3-2*t))
+                self.costume_timer.start(16)
         if self.frame and not self.frame[2].isNull():
             if self.frame[0] != self.action and self.composite is not None:
                 painter.drawImage(QRectF(self.rect()), self.composite)
@@ -374,6 +528,14 @@ class Pet(QWidget):
                     self.composite = None
                     painter.drawImage(target, self.frame[2])
                 self.presented = self.frame
+                if self.costume == "original" and not self.dock and self.idle_policy.activity != "quiet" and self.mix >= .95:
+                    name, index = self.frame[:2]
+                    ends = self.pack.tracks[name].ends
+                    progress = (ends[index-1] if index else 0) / ends[-1]
+                    if self.mix >= 1 and name == self.action:
+                        self.pupils.paint(painter, self.frame[2], target, self.width(), centres(name, progress))
+                    draw_expression(painter, self.width(), name, progress, self.mood.read(),
+                                    self.now_ms() - self.mood.changed)
         painter.end()
         if self.paint_samples is not None and self.presented and self.presented[0] == "quota":
             self.paint_samples.append(time.perf_counter_ns())
@@ -387,24 +549,97 @@ class Pet(QWidget):
 
             QTimer.singleShot(0, self, ready)
 
+    def dismiss_reaction(self):
+        if self.reaction_bubble is not None:
+            self.reaction_bubble.timer.stop()
+            self.reaction_bubble.hide()
+
+    def record_companion(self, kind, **meta):
+        previous = self.companion.snapshot.milestones
+        snap = self.companion.record_interaction(kind)
+        unlocked = tuple(m.title for m in MILESTONES
+                         if m.id in snap.milestones and m.id not in previous)
+        if kind != "chat" or self.accepts_chat_reaction():
+            self.mood.respond(kind, meta.get("track"))
+        self.book.record(kind, self.mood.read())
+        self.last_chat_cue = meta.get("cue") if kind == "chat" else None
+        self.last_tap_track = meta.get("track") if kind == "tap" else None
+        self.last_reaction_day = date.today()
+        self.last_reaction = (kind, snap.interactions[kind], unlocked)
+        names = self.personal.names
+        if names.bubbles and self.isVisible() and self.gesture is None and not self.closing:
+            if self.reaction_bubble is None:
+                self.reaction_bubble = ReactionBubble(self)
+            theme = self.preferences.options.theme if self.preferences else "dark"
+            line = reaction(names, *self.last_reaction, level=resolve_stage(snap).level, tap=self.last_tap_track,
+                            chat=self.last_chat_cue)
+            self.reaction_bubble.present(line, theme,
+                                         important=bool(unlocked))
+        self.note("companion", kind=kind, days=snap.active_days_count, points=snap.total_points,
+                  **({} if kind == "chat" else meta))
+        if self.controls and self.controls.companion is not None and self.controls.companion.isVisible():
+            self.controls.companion.refresh()
+
+    def reset_companion(self):
+        self.companion.reset()
+        self.mood.reset()
+        self.last_chat_cue = None
+        self.last_tap_track = None
+        self.last_reaction = None
+        self.dismiss_reaction()
+        self.note("companion_reset")
+        if self.controls and self.controls.companion is not None and self.controls.companion.isVisible():
+            self.controls.companion.refresh(notice="已重置离线陪伴记录")
+
     def start_quota(self):
         self.interrupt_ambient()
+        self.interrupt_chat()
         if self.dock:
             self.quota_ui.open()
+            self.record_companion("quota")
             return
         track = self.gesture_policy.request_star_dial(self.machine.update(), self.pack.tracks,
                                                      manual=True)
         if track == "quota" and self.machine.play_star_dial(self.pack.tracks[track].ends[-1]) is not None:
             self.sync_action()
+            self.record_companion("quota")
+            if hasattr(self, "stars"):
+                self.stars.open(1)
 
-    def start_interaction(self, track):
-        self.interrupt_ambient()
+    def interrupt_chat(self):
+        if self.chat_animation_id is not None:
+            self.machine.finish_playback(self.chat_animation_id)
+            self.chat_animation_id = None
+
+    def accepts_chat_reaction(self):
+        state = self.machine.update()
+        return (self.gesture is None and not self.dock and
+                (state.phase == Phase.IDLE or state.animation_id in (self.ambient_id, self.chat_animation_id)))
+
+    def start_chat_reaction(self, track):
+        """Only a previous chat reply may be replaced by a newer reply."""
+        if not self.accepts_chat_reaction() or track not in self.pack.tracks:
+            return
+        if self.chat_animation_id is not None:
+            state = self.machine.update()
+            if state.animation_id == self.chat_animation_id and self.action == track:
+                return
+            self.interrupt_chat()
+        self.chat_animation_id = self.start_interaction(track, manual=False)
+
+    def start_interaction(self, track, *, manual=True):
         if self.dock or track not in self.pack.tracks:
             return
+        self.interrupt_ambient()
+        if manual:
+            self.interrupt_chat()
         action_id = self.machine.play_interaction(self.pack.tracks[track].ends[-1])
         if action_id is not None:
             self.manual = action_id, track
             self.sync_action()
+            if manual:
+                self.record_companion("manual", track=track)
+            return action_id
 
     def start_dock(self, side, screen=None):
         self.interrupt_ambient()
@@ -416,7 +651,11 @@ class Pet(QWidget):
         x = area.left() if side == "left" else area.right() - self.width() + 1
         y = max(area.top(), min(self.y(), area.bottom() - self.height() + 1))
         self.dock = DockPlayback(side, self.now_ms())
+        if hasattr(self,'stars'):
+            self.dock.compact=True
         self.dock_screen = screen
+        if hasattr(self, 'stars'):
+            self.stars.pending.start(0)
         screen.geometryChanged.connect(self.dock_geometry_changed)
         screen.availableGeometryChanged.connect(self.dock_geometry_changed)
         self.edge_policy.dock(side)
@@ -428,7 +667,7 @@ class Pet(QWidget):
         frame = self.dock.sample(self.pack.tracks, now)
         policy = self.edge_policy
         random_paused = self.preferences is not None and not self.preferences.options.random_peek
-        policy.set_quota_active(random_paused or self.quota_ui.badge.underMouse()
+        policy.set_quota_active(hasattr(self,'stars') or random_paused or self.quota_ui.badge.underMouse()
                                 or self.quota_ui.detail.isVisible())
         # The calibrated source clock owns all frames, including the seam into retract.
         if policy.phase == DockPhase.ENTER and frame.phase == "rest":
@@ -451,12 +690,14 @@ class Pet(QWidget):
             self.wake()
             self.note("dock_peek", side=request.side, sequence=request.sequence,
                       trigger="manual" if due is None else "random", due_ms=due, now_ms=now)
+            return True
+        return False
 
     def request_peek(self):
         if self.dock and self.gesture is None and not self.quota_ui.detail.isVisible():
             request = self.edge_policy.request_peek()
-            if request:
-                self.play_dock_peek(request, self.now_ms())
+            if request and self.play_dock_peek(request, self.now_ms()):
+                self.record_companion("peek")
 
     def dock_geometry_changed(self, *_):
         self.edge_policy.geometry_changed()
@@ -469,6 +710,8 @@ class Pet(QWidget):
             self.dock_screen.availableGeometryChanged.disconnect(self.dock_geometry_changed)
             self.quota_ui.hide()
             self.dock = self.dock_screen = self.dock_phase = None
+            if hasattr(self, 'stars'):
+                self.stars.pending.start(0)
             self.wake()
             self.slide = 0.0
 
@@ -487,6 +730,8 @@ class Pet(QWidget):
             self.request_peek()
         elif event.key() == Qt.Key_Q and self.quota_ui:
             self.quota_ui.open()
+        elif event.key() == Qt.Key_M and self.controls:
+            self.controls.open_companion()
         elif event.key() == Qt.Key_S and self.controls:
             self.controls.settings.open_current()
         elif event.key() == Qt.Key_U and self.dock:
@@ -500,8 +745,11 @@ class Pet(QWidget):
 
     def contextMenuEvent(self, event):
         menu = QMenu(self)
-        self.populate_menu(menu)
-        menu.exec(event.globalPos())
+        try:
+            self.populate_menu(menu)
+            menu.exec(event.globalPos())
+        finally:
+            menu.deleteLater()
 
     def populate_menu(self, menu, from_tray=False):
         theme = self.preferences.options.theme if self.preferences else "dark"
@@ -557,10 +805,15 @@ class Pet(QWidget):
                     motion_items.append(lambda: menu.addAction("停靠右侧", lambda: self.start_dock("right")))
         add_group(motion_items)
 
-        # Group 3: Chat & settings
+        # Group 3: Companion, chat & settings
         app_items = []
         if self.controls:
+            app_items.append(lambda: menu.addAction("陪伴纪念", self.controls.open_companion))
+            app_items.append(lambda: menu.addAction("记忆与日记", self.controls.open_book))
+            app_items.append(lambda: self.controls.focus_session.add_menu(menu, theme))
+            app_items.append(lambda: self.controls.care.add_menu(menu))
             app_items.append(lambda: menu.addAction("猫娘闲聊", self.controls.open_chat))
+            app_items.append(lambda: self.controls.appearance_menu(menu))
             app_items.append(lambda: menu.addAction("桌宠设置", lambda: self.controls.settings.open_current()))
         add_group(app_items)
 
@@ -584,8 +837,34 @@ class Pet(QWidget):
     def point_fields(point):
         return point.x(), point.y()
 
+    def region_at(self, point):
+        frame = self.presented
+        if not frame:
+            return None
+        if self.composite is not None:
+            surface = self.composite
+            rect = QRectF(self.rect())
+        else:
+            surface = frame[2]
+            rect = self.image_rect(frame)
+        if surface.isNull() or not rect.contains(point):
+            return None
+        px = int((point.x() - rect.left()) * surface.width() / rect.width())
+        py = int((point.y() - rect.top()) * surface.height() / rect.height())
+        if not surface.valid(px, py) or surface.pixelColor(px, py).alpha() < 36:
+            return None
+        track, index = frame[:2]
+        ends = self.pack.tracks[track].ends
+        progress = (ends[index-1] if index else 0) / ends[-1]
+        return tap_region(point.x(), point.y(), self.width(), self.height(), track, progress)
+
     def mousePressEvent(self, event):
+        self.dismiss_reaction()
         if event.button() != Qt.LeftButton:
+            return
+        region = self.region_at(event.position()) if not self.dock else None
+        if not self.dock and self.presented and not region:
+            event.ignore()
             return
         position = event.globalPosition().toPoint()
         was_interaction = self.machine.update().action == Action.INTERACTION
@@ -594,6 +873,7 @@ class Pet(QWidget):
             return
         self.drop_target = None
         self.gesture = gesture
+        self.press_region = region
         self.wake()
         self.grab_point = position
         self.origin = self.pos()
@@ -680,24 +960,29 @@ class Pet(QWidget):
                 if side in self.dock_sides and abs(cursor.x() - edge) <= DOCK_TRIGGER_PX and side not in shared:
                     self.drop_target = side, self.drag_screen
                     break
-        if self.machine.release(gesture):
+        if self.machine.release(gesture, docking=bool(self.drop_target and hasattr(self,'stars'))):
             self.gesture = None
             self.wake()
             self.hold_armed_pose = False
             self.note("release", x=self.x(), y=self.y(), gesture=gesture)
             if not self.dock:
-                self.play_tap_feedback(gesture, cursor is not None)
+                self.play_tap_feedback(gesture, cursor is not None, self.press_region)
                 self.sync_action()
 
-    def play_tap_feedback(self, gesture, accepted):
+    def play_tap_feedback(self, gesture, accepted, region=None):
         state = self.machine.update()
         self.gesture_policy.on_release(gesture, accepted=accepted, state=state)
         track = self.gesture_policy.take_feedback(state, self.pack.tracks)
         if track and track != "idle":
-            duration = self.pack.tracks[track].ends[-1]
+            stage = resolve_stage(self.companion.snapshot)
+            next_tap_count = self.companion.snapshot.interactions.get("tap", 0) + 1
+            tuned = tune_tap_feedback(stage.level, track, self.pack.tracks, tap_count=next_tap_count)
+            tuned = tap_track(region, tuned, self.pack.tracks)
+            duration = self.pack.tracks[tuned].ends[-1]
             if self.machine.set_interaction_duration(state.animation_id, duration):
-                self.manual = state.animation_id, track
-                self.note("tap_feedback", track=track, gesture=gesture, duration_ms=duration)
+                self.manual = state.animation_id, tuned
+                self.note("tap_feedback", track=tuned, region=region, gesture=gesture, duration_ms=duration)
+                self.record_companion("tap", track=tuned)
 
     def mouseReleaseEvent(self, event):
         if event.button() != Qt.LeftButton or self.gesture is None:
@@ -712,6 +997,8 @@ class Pet(QWidget):
 
     def closeEvent(self, event):
         self.closing = True
+        if hasattr(self, "stars"):
+            self.stars.close()
         journal.emit("window_close")
         self.timer.stop()
         self.clear_dock()
@@ -739,7 +1026,13 @@ def main():
     parser.add_argument("--quota-history", type=Path, help="Use a separate quota-history file")
     parser.add_argument("--preferences", type=Path, help="Use a separate settings file")
     parser.add_argument("--self-test-report", type=Path, help="Check every bundled frame and exit")
+    checks.add_argument("--wardrobe-report", type=Path, help="Exercise every costume on a native window")
+    checks.add_argument("--wardrobe-trial", type=Path, help="Isolated two-hour wardrobe soak")
     args = parser.parse_args()
+    if args.wardrobe_report or args.wardrobe_trial:
+        if not args.preferences or args.preferences.exists():
+            parser.error("wardrobe check requires a fresh isolated preferences path")
+        args.demo_quota = True
     if args.pack is None:
         parser.error("a motion pack is required when running from source")
     if args.diagnostics:
@@ -772,12 +1065,21 @@ def main():
     app.aboutToQuit.connect(lambda: journal.emit("about_to_quit"))
     widget = Pet(pack, args.trace, entries, live_quota=not (args.demo_quota or args.playback_report),
                  history_path=args.quota_history, preferences=Preferences(args.preferences))
+    if args.wardrobe_trial:
+        from wardrobe_trial import run
+        return run(widget, args.wardrobe_trial)
+    if args.wardrobe_report:
+        from wardrobe_check import run
+        return run(widget, args.wardrobe_report)
     if args.playback_report:
         widget.ambient_enabled = False
         if widget.controls:
             widget.controls.fullscreen_timer.stop()
         from playback_check import run
         return run(widget, args.playback_report)
+    if not args.startup_report and widget.has_quota:
+        from star_controller import StarController
+        widget.stars = StarController(widget, demo=args.demo_quota)
     if args.startup_report:
         widget.startup_report = args.startup_report
         if widget.controls:

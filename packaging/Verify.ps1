@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param([switch]$SelfTest, [string]$PackageRoot=$PSScriptRoot)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path -LiteralPath $PackageRoot).Path
@@ -38,7 +38,8 @@ if ($SelfTest) {
     $p=Start-Process -FilePath $exe -WorkingDirectory $folder -ArgumentList '--self-test-report result.json' -PassThru -WindowStyle Hidden
     if (!$p.WaitForExit(90000) -or $p.ExitCode -ne 0) {throw 'Frozen self-test failed'}
     $test=Get-Content -LiteralPath "$folder/result.json" -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($test.version -ne $version -or $test.status -ne 'ok' -or $test.tracks -ne 20 -or $test.frames -ne 2462 -or $test.canvas -ne 320 -or !$test.pose_map) {throw 'Unexpected motion pack'}
+    $tracks, $frames = if ($version -in '1.6.1-local','1.7.0-local','1.7.1-local','1.7.2-local','1.8.0-local','1.8.1-local','1.8.2-local','1.8.3-local','1.8.4-local','1.9.0-local','1.9.1-local') { 23,2924 } elseif ($version -like '1.6.*') { 24,2930 } else { 20,2462 }
+    if ($test.version -ne $version -or $test.status -ne 'ok' -or $test.tracks -ne $tracks -or $test.frames -ne $frames -or $test.canvas -ne 320 -or !$test.pose_map) {throw 'Unexpected motion pack'}
     $result.tracks=$test.tracks
     $result.frames=$test.frames
     $result.self_test='passed'

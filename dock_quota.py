@@ -231,6 +231,8 @@ class DockQuota:
             self.group = self.preferred_group if self.preferred_group in names else names[0]
             freshness_kind, freshness_label = classify_freshness(None, None, refresh_minutes, busy=False)
 
+        self.main_bucket = group_card.primary_bucket if group_card else None
+        self.live_buckets = group_card.buckets if group_card else ()
         self._set_freshness(freshness_kind, freshness_label)
         stale = freshness_kind in ("warn", "err")
 
@@ -292,9 +294,15 @@ class DockQuota:
         if self.badge.pos() != position:
             self.badge.move(position)
         if not self.badge.isVisible():
-            self.badge.show()
+            if not getattr(self.pet, "stars", None):
+                self.badge.show()
 
     def open(self):
+        if getattr(self.pet, "stars", None):
+            return self.pet.stars.open(1)
+        self.open_details()
+
+    def open_details(self):
         if self.pet.dock and not self.pet.edge_policy.quota_click():
             return
         dock = self.pet.dock

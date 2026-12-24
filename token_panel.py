@@ -1,6 +1,9 @@
 """On-demand local Antigravity usage. Only aggregates reach the UI."""
 from datetime import date, timedelta
 from pathlib import Path
+from queue import Empty, SimpleQueue
+from threading import Event
+from PySide6.QtCore import QTimer
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
@@ -59,16 +62,18 @@ class Result(QObject):
 
 
 class Scan(QRunnable):
-    def __init__(self, folder, result):
+    def __init__(self, folder, mailbox, cancelled):
         super().__init__()
-        self.folder, self.result = folder, result
+        self.folder, self.mailbox, self.cancelled = folder, mailbox, cancelled
 
     def run(self):
         try:
-            data = audit(self.folder)
+            data = audit(self.folder, self.cancelled)
         except Exception:
             data = None
-        self.result.ready.emit(data)
+        # Never touch a QObject from the worker, even during application teardown.
+        if not self.cancelled.is_set():
+            self.mailbox.put(data)
 
 
 class Trend(QWidget):
@@ -240,6 +245,11 @@ class TokenDialog(QDialog):
         self.data = None
         self._theme = pet.preferences.options.theme if pet.preferences else "dark"
         self.result = Result(self)
+        self.mailbox = SimpleQueue()
+        self.cancelled = Event()
+        self.destroyed.connect(self.cancelled.set)
+        self.poll = QTimer(self)
+        self.poll.timeout.connect(self.collect_scan)
         self.result.ready.connect(self.loaded)
         self.setWindowTitle("Token 统计 · Antigravity 本机估算")
         self.setFocusPolicy(Qt.ClickFocus)
@@ -392,12 +402,28 @@ class TokenDialog(QDialog):
             self.scan()
 
     def scan(self):
+        if self.cancelled.is_set() or self.poll.isActive():
+            return
         self.refresh.setEnabled(False)
         self.status.setText("正在只读扫描本机应用会话…")
         if not self.data:
             self.trend.state_message = "正在只读扫描本机应用会话…"
             self.trend.update()
-        QThreadPool.globalInstance().start(Scan(self.folder, self.result))
+        self.poll.start(80)
+        QThreadPool.globalInstance().start(Scan(self.folder, self.mailbox, self.cancelled))
+
+    def collect_scan(self):
+        try:
+            data = self.mailbox.get_nowait()
+        except Empty:
+            return
+        self.poll.stop()
+        if not self.cancelled.is_set():
+            self.result.ready.emit(data)
+
+    def shutdown(self):
+        self.cancelled.set()
+        self.poll.stop()
 
     def loaded(self, data):
         self.refresh.setEnabled(True)
@@ -412,7 +438,7 @@ class TokenDialog(QDialog):
                 self.trend.update()
             self._sync_empty_overlay()
             return
-        if data["failed"] and self.data and not data["failed"]:
+        if data["failed"] and self.data and not self.data["failed"]:
             self.status.setText(f"本次有 {data['failed']} 个库无法读取，保留上次完整扫描结果。")
             return
         self.data = data

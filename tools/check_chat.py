@@ -7,7 +7,7 @@ import threading
 import time
 from tempfile import TemporaryDirectory
 
-from PySide6.QtCore import QEventLoop, QTimer, Qt
+from PySide6.QtCore import QEventLoop, QPoint, QTimer, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu
 
@@ -90,6 +90,8 @@ with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server, TemporaryDirectory(
             assert "一起加油" in dialog.transcript.toPlainText(), dialog.status.text()
         assert requests == [2,4,6,8,10,12,14,14], requests
         assert pet.action == "happy"
+        assert pet.companion.snapshot.interactions["manual"] == 0
+        assert pet.last_reaction[0] == "chat"
         for query in ("bad","fail","redirect","large"):
             submit(query)
             assert dialog.input.text()==query and len(dialog.history)==12
@@ -106,6 +108,48 @@ with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server, TemporaryDirectory(
         assert "超时" in dialog.status.text()
         submit("恢复")
         assert dialog.input.text()==""
+        if {"stretch_rub", "drink", "desk", "wave_both"} <= set(pet.pack.tracks):
+            for message, expected, cue in (
+                ("不要揉眼睛，喝一口吧", "drink", "break"),
+                ("不想喝水，伸个懒腰", "stretch_rub", "stretch"),
+                ("别揉眼睛", "happy", None),
+                ("晚安", "desk", "night"),
+                ("早上好", "wave_both", "hello"),
+            ):
+                before = pet.companion.snapshot.interactions["chat"]
+                submit(message)
+                wait(100)
+                assert pet.action == pet.presented[0] == expected, (message, pet.action, pet.presented[0])
+                assert pet.last_chat_cue == cue
+                assert pet.companion.snapshot.interactions["chat"] == before + 1
+                assert pet.companion.snapshot.interactions["manual"] == 0
+            pet.machine.finish_playback(pet.machine.update().animation_id)
+            pet.start_interaction("stretch_rub")
+            manual = pet.machine.update().animation_id
+            submit("晚安")
+            assert pet.machine.update().animation_id == manual and pet.action == "stretch_rub"
+            assert pet.companion.snapshot.interactions["manual"] == 1
+            print("PASS five RC2 chat actions, cue, single interaction accounting and manual priority")
+        pet.machine.finish_playback(pet.machine.update().animation_id)
+        submit("你好")
+        pet.start_interaction("pat")
+        assert pet.action == "pat", pet.action
+        submit("晚安")
+        assert pet.action == "pat" and pet.mood.read() == "fond"
+        pet.machine.finish_playback(pet.machine.update().animation_id)
+        submit("你好")
+        pet.start_quota()
+        assert pet.action == "quota", pet.action
+        submit("晚安")
+        assert pet.action == "quota" and pet.mood.read() == "focused"
+        QTest.mousePress(pet, Qt.LeftButton, pos=QPoint(pet.width()//2, pet.height()//2))
+        wait(250)
+        submit("你好")
+        assert pet.action in ("lift", "hover") and pet.mood.read() == "surprised"
+        QTest.mouseRelease(pet, Qt.LeftButton, pos=QPoint(pet.width()//2, pet.height()//2))
+        submit("你好")
+        assert pet.action == "land", pet.action
+        print("PASS manual, dial, lift and landing take priority over chat")
         dialog.url.setText("https://example.invalid/v1")
         assert not dialog.key.text() and not dialog.history
         dialog.key.setText("local-fixture")

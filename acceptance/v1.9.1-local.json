@@ -1,0 +1,97 @@
+{
+  "version": "1.9.1-local",
+  "sha256": "09BAFCB4B3A5F781D0344D2B082490F1CE7548FF0B3F53C4A9BC691602E36E38",
+  "bytes": 813796844,
+  "styles": {
+    "original": {
+      "tracks": 23,
+      "frames": 2924,
+      "drags": 8,
+      "max_error_px": 1,
+      "screens": [
+        {
+          "scale": 1.5,
+          "fps": 59.99,
+          "p95_ms": 18.47
+        },
+        {
+          "scale": 1.25,
+          "fps": 59.98,
+          "p95_ms": 18.38
+        }
+      ]
+    },
+    "rainbow": {
+      "tracks": 23,
+      "frames": 2924,
+      "drags": 8,
+      "max_error_px": 1,
+      "screens": [
+        {
+          "scale": 1.5,
+          "fps": 59.99,
+          "p95_ms": 18.46
+        },
+        {
+          "scale": 1.25,
+          "fps": 59.99,
+          "p95_ms": 18.41
+        }
+      ]
+    },
+    "carbon": {
+      "tracks": 23,
+      "frames": 2924,
+      "drags": 8,
+      "max_error_px": 1,
+      "screens": [
+        {
+          "scale": 1.5,
+          "fps": 59.99,
+          "p95_ms": 18.55
+        },
+        {
+          "scale": 1.25,
+          "fps": 59.98,
+          "p95_ms": 18.48
+        }
+      ]
+    },
+    "volt": {
+      "tracks": 23,
+      "frames": 2924,
+      "drags": 8,
+      "max_error_px": 1,
+      "screens": [
+        {
+          "scale": 1.5,
+          "fps": 59.98,
+          "p95_ms": 18.43
+        },
+        {
+          "scale": 1.25,
+          "fps": 59.99,
+          "p95_ms": 18.36
+        }
+      ]
+    },
+    "soda": {
+      "tracks": 23,
+      "frames": 2924,
+      "drags": 8,
+      "max_error_px": 1,
+      "screens": [
+        {
+          "scale": 1.5,
+          "fps": 59.99,
+          "p95_ms": 18.77
+        },
+        {
+          "scale": 1.25,
+          "fps": 59.98,
+          "p95_ms": 18.61
+        }
+      ]
+    }
+  }
+}

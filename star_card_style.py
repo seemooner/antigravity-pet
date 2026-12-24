@@ -230,6 +230,13 @@ def card_style(theme):
             color: {muted};
             font-size: 12px;
         }}
+        QLabel#memorialGreeting {{
+            color: {tok["warn_fg"]};
+            background-color: {tok["warn_bg"]};
+            border-radius: 6px;
+            padding: 6px 10px;
+            font-size: 13px;
+        }}
         QLabel#sectionTitle {{
             color: {tok["ink_secondary"]};
             font-size: 12px;
@@ -440,15 +447,13 @@ def card_style(theme):
         QPushButton#ghostButton:pressed {{
             background: {tok["surface_pressed"]};
         }}
-        QPushButton#ghostButton:pressed {{
-            background: {tok["surface_pressed"]};
-        }}
         QPushButton#textLink {{
             background: transparent;
             color: {muted};
             border: 1px solid transparent;
+            border-radius: 6px;
             min-height: 28px;
-            padding: 2px 8px 2px 0px;
+            padding: 2px 8px;
             text-align: left;
             font-size: 12px;
         }}
@@ -457,7 +462,8 @@ def card_style(theme):
             background: transparent;
         }}
         QPushButton#textLink:focus {{
-            border-bottom: 1px solid {violet};
+            border: 1.5px solid {tok["focus_ring"]};
+            outline: none;
         }}
         QPushButton#quietPrimary {{
             background: {surface};
@@ -644,6 +650,32 @@ def card_style(theme):
             left: 12px;
             padding: 0 6px;
             color: {tok["ink_secondary"]};
+        }}
+        QLabel#companionFigure {{
+            color: {ink};
+            font-family: "Segoe UI";
+            font-size: 20px;
+            font-weight: 600;
+        }}
+        QFrame#milestoneTile {{
+            background: {base};
+            border: 1px solid {border};
+            border-radius: 8px;
+        }}
+        QFrame#milestoneTileUnlocked {{
+            background: {surface};
+            border: 1px solid {border};
+            border-radius: 8px;
+        }}
+        QLabel#milestoneTitle {{
+            color: {ink};
+            font-size: 13px;
+            font-weight: 600;
+        }}
+        QLabel#milestoneTitleMuted {{
+            color: {muted};
+            font-size: 13px;
+            font-weight: 500;
         }}
     """
 

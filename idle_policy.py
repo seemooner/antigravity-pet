@@ -45,6 +45,8 @@ class IdlePolicy:
             options = ["blink", "ear_twitch", "stretch", "yawn"]
         else:
             options = ["blink", "blink", "ear_twitch", "stretch"]
+        if "stretch_rub" in tracks:
+            options = ["stretch_rub" if action == "stretch" else action for action in options]
         if direction:
             options.append("gaze_" + direction)
         options = [name for name in options if name in tracks and name != self.last]
