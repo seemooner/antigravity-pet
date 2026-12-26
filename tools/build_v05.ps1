@@ -1,12 +1,12 @@
 [CmdletBinding()]
 param(
     [string] $PythonPath = '.venv/Scripts/python.exe',
-    [string] $Version = '1.9.1-local',
+    [string] $Version = '2.0.0-local',
     [string] $AssetPack = 'out/v184-final/package/AntigravityPet/assets',
     [switch] $Sign,
     [string] $Thumbprint,
     [uri] $TimestampUrl,
-    [string] $Output = 'out/v19-final'
+    [string] $Output = 'out/v20-final'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,7 +26,7 @@ try {
     $spec = (New-Item -ItemType Directory -Path (Join-Path $outputPath 'spec')).FullName
     $manifest = Join-Path $outputPath 'build.json'
     $snapshotAssets = $assets
-    if ($Version -in '1.9.0-local','1.9.1-local') {
+    if ($Version -match '^(1\.9|2\.)') {
         $snapshotAssets = (New-Item -ItemType Directory -Path "$package/AntigravityPet-assets").FullName
         foreach ($file in 'index.json','frames.bin','pose-transitions.json') {
             Copy-Item -LiteralPath "$assets/$file" -Destination $snapshotAssets
@@ -53,7 +53,7 @@ try {
 
     $app = Join-Path $package 'AntigravityPet'
     $destination = Join-Path $app 'assets'
-    if ($Version -in '1.9.0-local','1.9.1-local') {
+    if ($Version -match '^(1\.9|2\.)') {
         [IO.Directory]::Move($snapshotAssets, $destination)
     } else {
         New-Item -ItemType Directory -Path $destination | Out-Null

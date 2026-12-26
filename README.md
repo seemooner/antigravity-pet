@@ -1,4 +1,8 @@
-# Antigravity 专属猫娘桌宠
+# 白龙桌宠 · V2.0.0-local
+
+[个人日用版说明](docs/V2.0-release.md) · [验收清单](acceptance/v2.0.0-local.json) · [上一版](docs/V1.9-release.md)
+
+此归档仅含源码、工具与脱敏记录。安装包和角色素材保留在本机，GitHub 自动生成的源码压缩包不能直接安装。
 
 本私有仓库保存由 Codex（V0.9 交接）与 Antigravity（V1.0 接手）持续推进的独立工程源码、测试与打包验证记录。
 

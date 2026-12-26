@@ -14,13 +14,13 @@ from wardrobe import STYLES, costume_pack
 
 def compact(source, target, base):
     target.mkdir(parents=True)
-    src = MotionPack(source)
+    src = costume_pack(source, base)
     index = json.loads((source/"index.json").read_text("utf8"))
     if any(src.tracks[n].ends != base.tracks[n].ends for n in base.tracks):
         raise ValueError("Costume durations differ from base")
     index["live_tracks"] = sorted(RIGGED)
     for name in RIGGED:
-        del index["tracks"][name]
+        index["tracks"].pop(name, None)
     seen = {}
     with (target/"frames.bin").open("xb") as stream:
         for name, track in index["tracks"].items():

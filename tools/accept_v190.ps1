@@ -1,7 +1,9 @@
 param([string]$Root='out/v19-final',[string]$Run='acceptance')
 $ErrorActionPreference='Stop'
 $base=(Resolve-Path $Root).Path
-$exe=(Resolve-Path "$base/installed/1.9.1-local/AntigravityPet.exe").Path
+$version=(Get-Content -LiteralPath "$base/package/VERSION.txt" -Raw).Trim()
+if ($version -notmatch '^\d+\.\d+\.\d+-local$') {throw 'Invalid candidate version'}
+$exe=(Resolve-Path "$base/installed/$version/AntigravityPet.exe").Path
 $folder=(New-Item -ItemType Directory "$base/$Run").FullName
 foreach ($style in 'sweep','original','rainbow','carbon','volt','soda') {
     $name="$style.json"

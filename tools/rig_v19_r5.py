@@ -2,7 +2,7 @@
 from math import sin,cos,pi,radians,atan2,degrees,sqrt,hypot,exp
 from functools import lru_cache
 from pathlib import Path
-from PySide6.QtCore import QPointF as V,QRectF,Qt
+from PySide6.QtCore import QPointF as V,QRect,QRectF,Qt
 from PySide6.QtGui import QImage,QPainter,QPainterPath,QColor as C,QPen,QLinearGradient,QPolygonF
 from costume_paths import ROOT
 root = ROOT / "v19-poses"
@@ -19,7 +19,25 @@ def poly(points):
 def soft(a,b,t):
     u=min(1,max(0,(t-a)/(b-a)));return u*u*(3-2*u)
 def gate(a,b,c,d,t):return soft(a,b,t)*(1-soft(c,d,t))
+@lru_cache(64)
 def pen(c,w):return QPen(C(c),w,Qt.SolidLine,Qt.RoundCap,Qt.RoundJoin)
+def _part_polys(s):
+    _, _, ears, (x, y), _, _ = spec[s]
+    pieces = []
+    for a,b,c,d,e,f in ears:
+        # Follow the hairline at the base of each ear.
+        left=a<c and e<c
+        pts=[(a-5,b-6),(c+1,d-2),(e,f+2),(a-7,f)] if left else [(a-1,b-2),(c+5,d-5),(e+5,f),(e,f+1)]
+        pieces.append(poly(pts))
+    pieces.append(poly([(0,y-2),(x-8,y-2),(x+1,y+13),(x-10,y+26),(x-11 if s in (1,3) else x+8,y+44),(x-11 if s in (1,3) else x+8,310),(0,310)]))
+    return pieces
+@lru_cache(None)
+def _layer_rects(s):
+    bounds = QRect(0, 0, 313, 313)
+    part_rects = tuple(path.boundingRect().adjusted(-2,-2,2,2).toAlignedRect().intersected(bounds) for path in _part_polys(s))
+    eyes = spec[s][0]
+    closed_rect = QRectF(eyes[0]-21, eyes[1]-29, 82, 52).toAlignedRect().intersected(bounds)
+    return part_rects, closed_rect
 def blank():
     a=QImage(313,313,fmt);a.fill(0);return a
 def painter(a):
@@ -29,14 +47,8 @@ def layers(s):
     atlas=QImage(str(root/f'{s}.png'))
     im=atlas.copy(0,0,313,313).convertToFormat(fmt)
     closed=atlas.copy(313,0,313,313).convertToFormat(fmt)
-    eyes,arms,ears,(x,y),colors,w=spec[s]
-    body=im.copy();p=painter(body);pieces=[]
-    for a,b,c,d,e,f in ears:
-        # Follow the hairline at the base of each ear.
-        left=a<c and e<c
-        pts=[(a-5,b-6),(c+1,d-2),(e,f+2),(a-7,f)] if left else [(a-1,b-2),(c+5,d-5),(e+5,f),(e,f+1)]
-        pieces.append(poly(pts))
-    pieces.append(poly([(0,y-2),(x-8,y-2),(x+1,y+13),(x-10,y+26),(x-11 if s in (1,3) else x+8,y+44),(x-11 if s in (1,3) else x+8,310),(0,310)]))
+    eyes,arms,ears,(tx,ty),colors,w=spec[s]
+    body=im.copy();p=painter(body);pieces=_part_polys(s)
     parts=[]
     for path in pieces:
         a=blank();q=painter(a);q.setClipPath(path);q.drawImage(0,0,im);q.end();parts.append(a)
@@ -156,20 +168,48 @@ def limb(p,s,side,sh,el,wr,spread,angle,lag):
     p.setPen(pen(ink,1.1));p.setBrush(C(palette[3]));p.drawRoundedRect(QRectF(-r,-5,2*r,6),2,2)
     p.setPen(pen('#ffeac1',1));p.drawLine(V(-r+1,-3),V(r-1,-3));p.restore()
 
-def rig(s,n,t,gaze=None):
+def rig(s,n,t,gaze=None,life=None):
     im,body,parts,closed=layers(s)
+    part_rects, closed_rect = _layer_rects(s)
     eyes,arms,ears,(tx,ty),colors,w=spec[s]
     phase=t*2*pi
     a=blank();p=painter(a)
     pulse=gate(0,.18,.8,1,t)
+    if life:
+        from pet_layers import neck, torso, cheeks
+        cx,cy = (eyes[0]+eyes[2])/2, arms[1]-10
+        life.joints.clear()
+        life.hand_angles.clear()
     for j,(layer,(x,y),angle) in enumerate(zip(parts,[(ears[0][2]-13,ears[0][3]+9),(ears[1][0]+14,ears[1][1]+8),(tx-14,ty+6)],
         [-1,1,1])):
         if j<2:
             u=t-.06*j
             r=angle*((18 if n=='ear_twitch' else 6)*(exp(-((u-.3)/.042)**2)-.55*exp(-((u-.38)/.05)**2))+1.7*sin(phase+j))
         else:r=(16 if n=='tail_glance' else 7)*sin(phase*2-.6)+3*sin(phase)
-        p.save();p.translate(x,y);p.rotate(r);p.drawImage(-int(x),-int(y),layer);p.restore()
-    p.drawImage(0,0,body)
+        p.save()
+        if life:
+            if j<2:
+                neck(p,life,cx,cy)
+                r=life.ears[j].x
+            else:
+                # Leave the root tucked behind the hair. Only the tip swings freely.
+                r=life.tail.x*.78
+                p.save()
+                p.setClipRect(QRectF(0,ty-4,313,22))
+                r_root = part_rects[j].intersected(QRect(0,int(ty-4),313,24))
+                if not r_root.isEmpty():
+                    rf_root = QRectF(r_root)
+                    p.drawImage(rf_root,layer,rf_root)
+                p.restore()
+        pr = part_rects[j]
+        p.translate(x,y);p.rotate(r);p.drawImage(QRectF(pr.x()-int(x),pr.y()-int(y),pr.width(),pr.height()),layer,QRectF(pr));p.restore()
+    if life:
+        torso(p,body,life,cx,cy)
+        p.save()
+        neck(p,life,cx,cy)
+        cheeks(p,life,cx,eyes[1])
+    else:
+        p.drawImage(0,0,body)
     gx,gy=gaze if gaze is not None else ((-1 if n=='gaze_left' else 1 if n=='gaze_right' else -.85 if n=='tail_glance' else .18*sin(phase))*pulse,.18*sin(phase*2))
     blink=max(gate(.24,.27,.285,.325,t),gate(.7,.73,.75,.79,t)) if n=='blink' else gate(.58,.6,.616,.64,t) if n=='idle' else 0
     rub=gate(.48,.64,.775,.89,t) if n in ('stretch_rub','yawn') else 0
@@ -180,11 +220,21 @@ def rig(s,n,t,gaze=None):
     blink=max(blink,rub,stretch,max(1-soft(.025,.105,t),gate(.215,.28,.79,.86,t),gate(.89,.914,.928,.96,t)) if n in ("stretch_rub","yawn") else 0,sip,gate(.18,.32,.64,.84,t) if n=='pat' else 0)
     if n in ('wave','wave_both'):
         blink=gate(.33,.38,.52,.57,t)
+    if life:
+        if n=="idle":
+            blink=life.blink
+        elif life.interrupted:
+            blink=blink*(1-life.release_mix)+life.blink*life.release_mix
+        if life.mood=="relieved" and life.mood_left>1.23:
+            blink=1
     if blink>.5:
         p.save()
         path=QPainterPath();path.addEllipse(QRectF(eyes[0]-19,eyes[1]-27,78,48))
         p.setClipPath(path)
-        p.drawImage([0,6,0,4][s],0,closed)
+        ox=[0,6,0,4][s]
+        src=QRectF(closed_rect.x()-ox,closed_rect.y(),closed_rect.width(),closed_rect.height()).intersected(QRectF(0,0,313,313))
+        if not src.isEmpty():
+            p.drawImage(src.translated(ox,0),closed,src)
         p.restore()
     else:
         for x,y in (eyes[:2],eyes[2:]):
@@ -202,17 +252,28 @@ def rig(s,n,t,gaze=None):
     if n in ('stretch_rub','yawn'):
         opening=gate(.22,.35,.43,.56,t)
         if opening>0:
-            p.save();p.setOpacity(soft(0,.4,opening));p.setPen(Qt.NoPen)
+            p.save();p.setOpacity(soft(0,.4,opening)*(1-life.release_mix if life else 1));p.setPen(Qt.NoPen)
             p.setBrush(C('#ffe1d8'));p.drawEllipse(V(center,mouth),10,8)
             p.setBrush(C('#943651'));p.drawEllipse(V(center,mouth),5,3+4*opening)
             p.setBrush(C('#fb8996'));p.drawEllipse(V(center,mouth+3*opening),3,2)
             p.restore()
     cupy=mouth+58-11*cup-15*sip
     if n=='drink' and pickup:
-        p.save();p.setOpacity(pickup);p.setPen(Qt.NoPen)
+        p.save();p.setOpacity(pickup*(1-life.release_mix if life else 1));p.setPen(Qt.NoPen)
         p.setBrush(C('#ffe1d8'));p.drawEllipse(V(center,mouth),10,8)
         p.setBrush(C('#aa465e'));p.drawEllipse(V(center,mouth),4.4-1.6*sip,2.1+.6*sip)
         p.restore()
+    if life:
+        if life.mood=="startled" and not pickup:
+            p.setBrush(C('#983355'));p.setPen(Qt.NoPen)
+            p.drawEllipse(V(center,mouth),3.1,3.7)
+        face=p.worldTransform()
+        p.restore()
+        if pickup:
+            lip=face.map(V(center,mouth))
+            center=lip.x()
+            cupy+=lip.y()-mouth
+            life.contact=(lip,V(center,cupy-32))
     for j,side in enumerate((-1,1)):
         sh=V(*arms[j*2:j*2+2]);u=t-.026*j
         wave=gate(.035,.225,.755,.965,u) if n=='wave_both' or (n=='wave' and j) else 0
@@ -226,6 +287,13 @@ def rig(s,n,t,gaze=None):
         fold=gate(.04,.18,.79,.97,u) if n=="wave_both" or (n=="wave" and j) else 0
         upper=18+2*sin(phase)+lift*(44+5*sin(beat-.65))+stretch*(108+4*side)
         lower=44+fold*(119+15*sin(beat))+stretch*(137+5*side)
+        if life:
+            # Wrist and elbow share a fixed-length chain; gravity lags the shoulder.
+            sh+=V(.32*life.spine.x,side*.38*life.spine.x-.8*life.breath)
+            free=(1-max(wave,stretch,shy,rub,pickup))
+            struggle=sin((life.clock-life.grab_time)*9+j*2.3)
+            upper+=free*(life.sleeve.x*.7+life.reach.x*(38+16*struggle))
+            lower+=free*(life.sleeve.x+life.reach.x*(44+21*struggle))
         el=sh+vec(upper,30)
         wr=el+vec(lower,32)
         angle=-side*(lower+wave*(9+19*sin(beat-.6)))
@@ -247,18 +315,48 @@ def rig(s,n,t,gaze=None):
             spread+=(openness-spread)*factor
         if not j:
             # Follow the descent straight into the cheek instead of sweeping out again.
-            if rub and stretch:
+            if life and rub:
+                # Settle the forearm while the cheek target takes over; never switch
+                # its reference angle in one tick at the end of the stretch.
+                settle=soft(.46,.51,t)*(1-soft(.60,.66,t))
+                wr=el+vec(lower+(176-lower)*settle,32)
+                angle+=(176-angle)*settle
+            elif rub and stretch:
                 wr=el+vec(176,32)
                 angle=176
-            pose(V(eyes[0]-4+3*sin(phase*10),eyes[1]+15+2*sin(phase*8)),sh+V(-17,18),rub,158+6*sin(phase*10),.05)
-        pose(V(center+side*25,eyes[1]+26),sh+V(side*15,17),shy,-side*190,.15)
+            cheek=V(eyes[0]-4+3*sin(phase*10),eyes[1]+15+2*sin(phase*8))
+            pose(face.map(cheek) if life else cheek,sh+V(-17,18),rub,158+6*sin(phase*10),.05)
+        shy_target=V(center+side*25,eyes[1]+26)
+        pose(face.map(shy_target) if life else shy_target,sh+V(side*15,17),shy,-side*190,.15)
         if pickup:
             bend=sh+V(side*(10+4*sip),30-5*sip)
             dest=V(center+side*22,cupy+4)
             pose(dest,bend,pickup,side*93,.09)
-        limb(p,s,side,sh,el,wr,spread,angle,side*4*sin(beat-.6)*wave)
+        lag=side*4*sin(beat-.6)*wave
+        if life:
+            lag+=side*life.sleeve.x
+            mix=life.release_mix
+            if mix:
+                # Interpolate joint angles, not screen coordinates or two hand images.
+                def turn(a,b):
+                    return a+((b-a+180)%360-180)*mix
+                def blend_bone(v,target,length):
+                    a=degrees(atan2(v.x()*side,v.y()))
+                    return vec(turn(a,target),hypot(v.x(),v.y())*(1-mix)+length*mix)
+                upper_target=18+2*sin(phase)+life.sleeve.x*.7+life.reach.x*(38+16*struggle)
+                fore_target=44+life.sleeve.x+life.reach.x*(44+21*struggle)
+                forearm=blend_bone(wr-el,fore_target,32)
+                humerus=blend_bone(el-sh,upper_target,30)
+                sh-=V(side*1.8*lift,-4*lift-5*stretch)*mix
+                el=sh+humerus
+                wr=el+forearm
+                angle=turn(angle,-side*fore_target)
+                spread+=(.30-spread)*mix
+            life.hand_angles.append(angle)
+            life.joints.append((sh,el,wr))
+        limb(p,s,side,sh,el,wr,spread,angle,lag)
     if pickup>.001:
-        p.save();p.setOpacity(soft(.05,.67,pickup));p.translate(center,cupy)
+        p.save();p.setOpacity(soft(.05,.67,pickup)*(1-soft(0,.18,life.release_mix) if life else 1));p.translate(center,cupy)
         p.setPen(pen('#562640',3));p.drawLine(V(0,-16),V(0,-32))
         p.setPen(pen('#ffc6cc',2));p.drawLine(V(0,-16),V(0,-32))
         g=QLinearGradient(-19,0,19,0)

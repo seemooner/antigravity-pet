@@ -5,9 +5,9 @@ from tools.rig_v19_r5 import rig
 
 fmt=QImage.Format_RGBA8888_Premultiplied
 RIGGED={'idle','blink','ear_twitch','gaze_left','gaze_right','tail_glance','pat','shy','wave','wave_both','stretch_rub','yawn','drink'}
-def draw(im,k,n,t,style,gaze=None):
+def draw(im,k,n,t,style,gaze=None,life=None):
     if n in RIGGED:
-        im=rig(style,n,t,gaze)
+        im=rig(style,n,t,gaze,life)
         k=1
     a=QImage(320,320,fmt); a.fill(0)
     p=QPainter(a);p.setRenderHints(QPainter.SmoothPixmapTransform|QPainter.Antialiasing)
@@ -35,7 +35,11 @@ def draw(im,k,n,t,style,gaze=None):
     elif n in ('stretch_rub','yawn'):
         dy=-8*math.sin(math.pi*max(0,min(1,(t-.12)/.5)))**2
         tilt=3.3*math.sin(math.pi*max(0,min(1,(t-.18)/.42)))**2-4*math.sin(math.pi*max(0,min(1,(t-.5)/.4)))**2
-    else:dy=-1.2*(1-math.cos(phase))
+    else:dy=0 if (life and life.held) else -1.2*(1-math.cos(phase))
+    if life and life.interrupted:
+        dx*=1-life.release_mix
+        tilt*=1-life.release_mix
+        dy*=1-life.release_mix
     p.translate(160+dx,300+dy);p.rotate(tilt)
     h=270 if k!=17 else 274
     w=h*im.width()/im.height()

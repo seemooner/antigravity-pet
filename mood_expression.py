@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from pet_behavior import pose
 
 
-def draw_expression(painter, size, track, progress, mood, age_ms):
+def draw_expression(painter, size, track, progress, mood, age_ms, *, blush=True):
     if mood == "calm" or age_ms < 0 or age_ms >= 1750:
         return
     t = age_ms / 1750
@@ -17,7 +17,7 @@ def draw_expression(painter, size, track, progress, mood, age_ms):
     painter.setRenderHint(QPainter.Antialiasing)
     painter.scale(size/320, size/320)
     painter.setOpacity(amount)
-    if mood in ("shy", "fond") and track in ("pat", "shy", "idle"):
+    if blush and mood in ("shy", "fond") and track in ("pat", "shy", "idle"):
         painter.save()
         painter.translate(179+dx, 97+dy)
         painter.rotate(roll*57.3 - 6)

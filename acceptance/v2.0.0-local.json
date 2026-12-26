@@ -1,0 +1,104 @@
+{
+  "version": "2.0.0-local",
+  "sha256": "1A48F0EBB460DBF6D1A5C294E85187801151BC737BFD8BF52DE3D4A9DD37E3FC",
+  "playback": {
+    "rainbow": [
+      {
+        "dpr": 1.25,
+        "fps": 59.98,
+        "p95_ms": 18.21
+      }
+    ],
+    "carbon": [
+      {
+        "dpr": 1.25,
+        "fps": 60.0,
+        "p95_ms": 18.33
+      }
+    ],
+    "volt": [
+      {
+        "dpr": 1.25,
+        "fps": 59.99,
+        "p95_ms": 18.215
+      }
+    ],
+    "original": [
+      {
+        "dpr": 1.25,
+        "fps": 59.99,
+        "p95_ms": 18.452
+      }
+    ],
+    "soda": [
+      {
+        "dpr": 1.25,
+        "fps": 59.99,
+        "p95_ms": 18.593
+      }
+    ]
+  },
+  "previous_build_dual_drags": 40,
+  "previous_build_trial_seconds": 7209.141,
+  "repeat": {
+    "cycles": 355,
+    "seconds": 3609.032000000003,
+    "required_seconds": 3600,
+    "handles": {
+      "first": 423.0,
+      "last": 420.0,
+      "peak": 430,
+      "fitted_change": -1.17
+    },
+    "private": {
+      "first": 49.461,
+      "last": 50.883,
+      "peak": 53.492,
+      "fitted_change": 0.96
+    },
+    "ws": {
+      "first": 83.75200000000001,
+      "last": 85.86500000000001,
+      "peak": 86.848,
+      "fitted_change": 1.561
+    },
+    "gdi": {
+      "first": 14.0,
+      "last": 14.0,
+      "peak": 14,
+      "fitted_change": 0.0
+    },
+    "user": {
+      "first": 29.0,
+      "last": 28.0,
+      "peak": 30,
+      "fitted_change": -0.193
+    }
+  },
+  "idle": {
+    "handles": {
+      "first": 359.0,
+      "last": 357.0,
+      "peak": 359,
+      "fitted_change": -0.433
+    },
+    "gdi": {
+      "first": 10.0,
+      "last": 10.0,
+      "peak": 10,
+      "fitted_change": 0.0
+    },
+    "user": {
+      "first": 11.0,
+      "last": 10.0,
+      "peak": 12,
+      "fitted_change": -0.315
+    }
+  },
+  "tested_archive": "95ae1d219755a5f69469392bc7287c55f3292e00e0f3e03ccd8b7a1136a2d442",
+  "upgrade": [
+    "Active 2.0.0-local",
+    "Active 1.9.1-local",
+    "Active 2.0.0-local"
+  ]
+}

@@ -25,7 +25,7 @@ if ($proc.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $report)) {
 }
 $result = Get-Content -LiteralPath $report -Raw | ConvertFrom-Json
 $expectedVersion = (Get-Content (Join-Path $expanded 'VERSION.txt') -Raw).Trim()
-$tracks, $frames = if ($expectedVersion -in '1.6.1-local','1.7.0-local','1.7.1-local','1.7.2-local','1.8.0-local','1.8.1-local','1.8.2-local','1.8.3-local','1.8.4-local','1.9.0-local','1.9.1-local') { 23,2924 } elseif ($expectedVersion -like '1.6.*') { 24,2930 } else { 20,2462 }
+$tracks, $frames = if ($expectedVersion -in '1.6.1-local','1.7.0-local','1.7.1-local','1.7.2-local','1.8.0-local','1.8.1-local','1.8.2-local','1.8.3-local','1.8.4-local','1.9.0-local','1.9.1-local','2.0.0-local') { 23,2924 } elseif ($expectedVersion -like '1.6.*') { 24,2930 } else { 20,2462 }
 if ($result.version -ne $expectedVersion -or $result.status -ne 'ok' -or $result.tracks -ne $tracks -or $result.frames -ne $frames -or
     $result.canvas -ne 320 -or -not $result.pose_map) {
     throw 'The candidate did not validate the expected full motion pack.'

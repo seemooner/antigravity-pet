@@ -41,7 +41,7 @@ def run(pet, path):
                 for k, (_, _, x, y, w, h, _) in enumerate(track.frames):
                     start = time.perf_counter_ns()
                     if key != "original" and name in RIGGED:
-                        image, _ = pose(pet, name, k, None)
+                        image, _ = pose(pet, name, k, None, life=pet.life)
                         raw = None
                     else:
                         raw = pet.pack.decode(name,k)

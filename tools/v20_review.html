@@ -1,0 +1,20 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>星穹衣橱 · V2.0 动作审阅</title>
+<style>
+*{box-sizing:border-box}body{background:#141320;color:#f4efff;font:16px/1.7 "Microsoft YaHei UI",sans-serif;margin:0}main{width:min(100% - 32px,960px);margin:38px auto 64px}header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #433955;padding-bottom:14px}small{letter-spacing:.1em;color:#cbafff}h1{font-size:30px;margin:0}h2{margin:28px 0 4px;font-size:21px}p{color:#cbc2df;margin:4px 0 16px}.stage{position:relative;border-radius:18px;background:#211e32;overflow:hidden}img{display:block;width:100%;height:auto}nav,.names{display:flex;justify-content:space-around;flex-wrap:wrap;gap:6px}.names{font-size:clamp(10px,1.6vw,14px);margin:8px 0 0}.names span{flex:1;text-align:center}b{font-size:13px;position:absolute;left:10px;top:5px;color:#d5cbe9}b+b{top:51%;color:#98e9df}button{font:inherit;background:transparent;border:0;border-bottom:2px solid transparent;color:#bdb3d5;cursor:pointer;padding:8px 12px}button[aria-selected=true]{border-color:#b398ff;color:#f8f5ff}button:hover{background:#302a47}nav{justify-content:flex-start;margin-top:20px;margin-bottom:12px}footer{margin-top:36px;border-top:1px solid #433955;padding-top:16px;color:#ada3c0;font-size:13px}@media(max-width:540px){header{display:block}h1{font-size:23px}b{font-size:10px;left:4px}button{font-size:13px;padding:6px}p{font-size:14px}}
+</style><main>
+<header><h1>星穹衣橱 · 动作对照</h1><small>V2.0　/　P1–P5　独立试片</small></header>
+<h2>视线与身体跟随</h2>
+<p>上排为 V1.9 动作基线，下排为 V2.0 原型。两排采用同一路径的视线输入，观察转向时耳尖、发尾和肩膀的时间差。</p>
+<div class="stage"><img src="follow.webp" alt="五套造型的四秒跟随动画"><b>1.9</b><b>2.0</b></div>
+<div class="names"><span>虹彩气球</span><span>黑钻</span><span>紫电工坊</span><span>星穹礼服</span><span>晴空汽水</span></div>
+<h2>动作与互动</h2><p>五列顺序与上方一致。连续播放依次展示挥手、抓起与松手、害羞、喝饮料、伸懒腰和揉眼。切到关键帧可以逐行看每个动作。</p>
+<nav aria-label="选择镜头"></nav>
+<div class="stage"><img id="shot" src="actions.webp" alt="五套造型动作连播"></div>
+<p id="note"></p>
+<footer>个人非商用预览　·　角色原型 ZipZipPipe（胖次狐）／Gemini 娘　·　AI 辅助二创<br>星穹礼服沿用原版动作轨道，另四套使用实时手臂骨骼。交互版请从项目 tools 目录启动 preview_v20.ps1。</footer>
+</main><script>
+const tabs=[['连播','actions.webp','23.3 秒循环 · 网页预览 20 帧/秒。'],['中途抓取','interrupt.webp','伸懒腰举臂时抓起，随后松手。星穹礼服保留原动作至自然结束。'],['双手挥手','wave_both.png','观察抬臂、换向与回落的袖口。'],['抓取回落','grab.png','手腕随摆动展开，松手后回稳。'],['害羞','shy.png','观察视线回避和面颊变化。'],['喝饮料','drink.png','观察吸管与嘴唇的接触点。'],['伸懒腰再揉眼','stretch_rub.png','依次观察抬臂、打哈欠、放下手臂与揉眼。']];
+const nav=document.querySelector('nav'),shot=document.querySelector('#shot'),note=document.querySelector('#note');
+tabs.forEach(([label,path,desc],i)=>{let b=document.createElement('button');b.textContent=label;b.setAttribute('aria-selected',!i);b.onclick=()=>{for(let el of nav.children)el.setAttribute('aria-selected',el===b);shot.src=path;shot.alt=label;note.textContent=desc};nav.append(b)});note.textContent=tabs[0][2];
+</script></html>

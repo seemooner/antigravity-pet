@@ -1,5 +1,6 @@
 """Isolated native two-hour wardrobe trial with progress and a bounded end."""
 import ctypes as c
+from collections import Counter
 from datetime import datetime
 import json
 import os
@@ -32,7 +33,7 @@ def memory():
                 peak_ws=round(counters.peak_ws/2**20, 3), handles=handles.value)
 
 
-def run(pet, folder):
+def run(pet, folder, *, seconds=7200):
     folder.mkdir(exist_ok=False)
     app = QApplication.instance()
     app.setQuitOnLastWindowClosed(False)
@@ -54,19 +55,25 @@ def run(pet, folder):
     completed = 0
     try:
         with (folder/"samples.jsonl").open("x",encoding="utf8") as log:
-            while elapsed < 7200 and not pet.closing:
+            while elapsed < seconds and not pet.closing:
                 key = COSTUMES[swaps % len(COSTUMES)]
                 if not wear(pet,key,True):
                     raise RuntimeError(key)
                 swaps += 1
                 wait(800)
+                if pet.closing:
+                    break
                 action = actions[(swaps-1) % len(actions)]
                 if pet.start_interaction(action,manual=False) is None:
                     raise RuntimeError("action rejected: "+action)
                 wait(1300)
+                if pet.closing:
+                    break
                 if not pet.presented or pet.presented[0] != action:
                     raise RuntimeError("missing pose: "+action)
                 wait(8000)
+                if pet.closing:
+                    break
                 if not pet.presented or pet.presented[0] != "idle":
                     raise RuntimeError("idle return: "+action)
                 completed += 1
@@ -75,11 +82,15 @@ def run(pet, folder):
                 last = now
                 record = dict(timestamp=datetime.now().isoformat(),pid=os.getpid(),
                               seconds=round(elapsed,2),costume=key,action=action,
-                              cycles=completed,**memory())
+                              cycles=completed,
+                              widgets=dict(Counter(type(w).__name__ for w in app.allWidgets())),
+                              screens=[(s.geometry().width(), s.geometry().height(), s.devicePixelRatio())
+                                       for s in app.screens()],
+                              windows=len(app.allWindows()), **memory())
                 samples.append(record)
                 print(json.dumps(record),file=log,flush=True)
     finally:
-        summary = dict(complete=elapsed>=7200 and completed==swaps,
+        summary = dict(requested_seconds=seconds, complete=elapsed>=seconds and completed==swaps,
                        seconds=elapsed,cycles=completed,pid=os.getpid())
         if samples:
             for k in ("private","ws","handles"):
@@ -87,5 +98,6 @@ def run(pet, folder):
                 summary[k] = dict(peak=max(values),first30=median(values[:30]),
                                   last30=median(values[-30:]))
         (folder/"summary.json").write_text(json.dumps(summary,indent=2),"utf8")
-        pet.close()
+        if not pet.closing:
+            pet.close()
     return 0 if summary["complete"] else 1

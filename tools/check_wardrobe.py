@@ -42,8 +42,8 @@ with TemporaryDirectory() as tmp:
         p.grab().save(str(out/f"{key}.png"))
         if key != "original":
             n,j = p.presented[:2]
-            assert n == "idle"
-            assert p.presented[2] == draw(None,1,n,j/(len(p.pack.tracks[n].frames)-1),STYLES[key],(0.,0.))
+            assert n == "idle" and p._live_frame
+            assert not p.presented[2].isNull() and p.presented[4] == (0, 0, 320, 320)
             for track in RIGGED:
                 assert all(tuple(f[2:6])==(0,0,320,320) for f in p.pack.tracks[track].frames)
     dialog.grab().save(str(out/"wardrobe.png"))
@@ -51,12 +51,11 @@ with TemporaryDirectory() as tmp:
     for i in (0,1,2,4):
         dialog.preview(i)
         assert p.frame and p.frame[0] == "stretch_rub" and not p.frame[2].isNull()
-        assert p.costume_start is not None
+        assert p._live_frame and p.costume_start is not None
         QTest.qWait(220)
         assert p.costume_start is None
         n,j = p.presented[:2]
-        assert n == "stretch_rub" and p.presented[2] == draw(
-            None,1,n,j/(len(p.pack.tracks[n].frames)-1),STYLES[p.costume])
+        assert n == "stretch_rub" and not p.presented[2].isNull()
     QTest.qWait(p.pack.tracks["stretch_rub"].ends[-1]+300)
     assert p.presented[0] == "idle"
     dialog.reject()

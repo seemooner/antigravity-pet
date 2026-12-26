@@ -47,6 +47,8 @@ def wear(pet, key, match):
                 if any(pack.tracks[k].ends != t.ends for k, t in pet.base_pack.tracks.items()):
                     return False
                 pack.decode("quota", 0)
+                from tools.rig_v19_r5 import layers
+                layers(STYLES[key])
             except (OSError, KeyError, ValueError, IndexError):
                 return False
         pet.buffer.close()
@@ -60,6 +62,10 @@ def wear(pet, key, match):
             pet.costume_start = pet.now_ms()
         pet.switching_costume = True
         pet.costume = key
+        if key == "original" and getattr(pet, "interrupt_track", None):
+            pet.interrupt_track = None
+            if hasattr(pet, "life"):
+                pet.life.clear_interrupt()
         pet.pose_key = pet.pose_image = None
         pet.look = getattr(pet, "look", (0., 0.))
         pet.look_time = pet.now_ms()
@@ -75,8 +81,18 @@ def wear(pet, key, match):
     return True
 
 
-def pose(pet, action, index, point):
+def pose(pet, action, index, point, *, phase=None, life=None):
     from costume_motion import draw
+    if life is not None:
+        count = len(pet.pack.tracks[action].frames)
+        t = min(1., max(0., float(phase))) if phase is not None else index / max(1, count - 1)
+        gaze = None if action == "tail_glance" else life.gaze
+        key = (pet.costume, action, round(t, 4), round(life.clock, 4), life.interrupted)
+        if key == pet.pose_key:
+            return pet.pose_image, False
+        pet.pose_image = draw(None, 1, action, t, STYLES[pet.costume], gaze, life)
+        pet.pose_key = key
+        return pet.pose_image, True
     now = pet.now_ms()
     weight = 1 - exp(-max(0, now-pet.look_time)/95)
     pet.look_time = now

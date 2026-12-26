@@ -21,7 +21,7 @@ def snapshot(assets, release):
                                   "tools/compact_wardrobe.py", "tools/rig_v19_r5.py", "tools/build_v05.ps1", "tools/build_manifest.py",
                                   "tools/package_zip.py", "tools/collect_runtime_notices.py") for p in root.glob(pattern) if p.is_file()]
     extra = {}
-    if release in ("1.9.0-local","1.9.1-local"):
+    if release in ("1.9.0-local","1.9.1-local","2.0.0-local"):
         folder = assets if (assets/"v19-polish").exists() else root/"out"
         paths = [folder/"v19-polish"/s/f for s in ("rainbow","carbon","volt","soda")
                  for f in ("frames.bin","index.json")]
