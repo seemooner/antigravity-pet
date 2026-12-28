@@ -106,7 +106,7 @@ class UiFoundationWidgetTests(unittest.TestCase):
                 dialog.open_current()
                 self.assertEqual(dialog.tabs.currentIndex(), 0)
                 self.assertTrue(dialog.error.isHidden())
-                self.assertIn("Install.ps1", dialog.autostart_hint.text())
+                self.assertIn("Antigravity Pet 安装程序", dialog.autostart_hint.text())
 
                 # Error banner toggles visibility cleanly.
                 dialog.set_error("示例错误")

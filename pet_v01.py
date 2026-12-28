@@ -1248,7 +1248,10 @@ def main():
         args.self_test_report.write_text(json.dumps(report, indent=2), encoding="utf-8")
         return 0
     app = QApplication(sys.argv[:1])
+    from star_card_style import tray_icon
+    app.setApplicationName("Antigravity Pet")
     app.setApplicationVersion(VERSION)
+    app.setWindowIcon(tray_icon())
     app.commitDataRequest.connect(lambda manager: journal.emit("session_end_request"))
     app.aboutToQuit.connect(lambda: journal.emit("about_to_quit"))
     widget = Pet(pack, args.trace, entries, live_quota=not (args.demo_quota or args.playback_report),

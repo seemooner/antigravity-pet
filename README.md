@@ -1,33 +1,40 @@
-# 白龙桌宠 · V2.0.0-local
+<p align="center"><img src="branding/antigravity.svg" width="104" alt="Antigravity Pet"></p>
+<h1 align="center">Antigravity Pet</h1>
+<p align="center">Windows 桌面伙伴 · 2.0.1 · x64</p>
 
-[个人日用版说明](docs/V2.0-release.md) · [验收清单](acceptance/v2.0.0-local.json) · [上一版](docs/V1.9-release.md)
+把猫娘拖到屏幕边缘，她会贴边停靠。右键打开星穹衣橱，可以在虹彩气球、黑钻 Carbon、紫电工坊、星穹礼服和晴空汽水之间切换。动画、换装和专注计时可离线使用。额度统计依赖本机 AG CLI，聊天需要单独配置服务。
 
-此归档仅含源码、工具与脱敏记录。安装包和角色素材保留在本机，GitHub 自动生成的源码压缩包不能直接安装。
+## 安装与回退
 
-本私有仓库保存由 Codex（V0.9 交接）与 Antigravity（V1.0 接手）持续推进的独立工程源码、测试与打包验证记录。
+1. 先从托盘退出旧版。若曾手工设置旧版登录启动，请先停用它，避免两个入口同时启动。
+2. 运行本地构建的 `AntigravityPet-2.0.1-Setup-x64.exe`，按需选择桌面快捷方式和登录启动。安装器仅面向当前 Windows 用户，未做数字签名。
+3. 在开始菜单中打开 **Antigravity Pet**。也可以在应用设置中更改登录启动选项。
 
-[V1.3.0 验收摘要](acceptance/v1.3.0-summary.json)记录了 215 项测试、双主题 WCAG 对比度、100%/125%/150% 缩放、Qt 6.9.2 多字体 QSS 内存修复、`0.9.0-local ↔ 1.3.0-local` 升级回退、冻结构建与 60 秒浸泡验证；[V1.0.1 验收摘要](acceptance/v1.0.1-summary.json)与 [RC1 验收摘要](acceptance/rc1-summary.json)保留了前序版本及跨两次开机累计 24 小时的稳定性证据。内部验证包未签名。
+程序位于 `%LOCALAPPDATA%\Programs\AntigravityPet`。卸载前请退出托盘程序，再从 Windows「已安装的应用」中卸载。卸载会保留 `%LOCALAPPDATA%\AntigravityPet` 中的用户设置和历史。若曾保留旧版，可在退出新版本后从原目录启动旧版。
 
-仓库不含第三方角色图、动画帧、安装包、账号数据或原始运行日志。历史文档中的 out/ 链接指向本地验收目录。运行完整桌宠须另备匹配的 320 像素动作包。可用 tools/build_motion_pack.py 配合 --size 320 --full 从已有授权的源素材生成 index.json 和 frames.bin。仅当 index.json 的 SHA-256 与 [动作过渡表](acceptance/pose-transitions.json)的 pack_index_sha256 相符时，才可将该表复制到动作包目录。
+## 开发与验证
 
-当前为 [V1.3.0 内部非商用候选](docs/V1.3.0.md)，前序版本见 [V1.2 统计与闲聊](docs/V1.2-stats-and-chat.md)、[V1.1 界面基础](docs/V1.1-ui-foundation.md)、[V1.0.2 基线](docs/V1.0.2-baseline.md)、[V1.0.1](docs/V1.0.1.md)、[V1.0.0](docs/V1.0.0.md) 与 [V0.9.0 RC1](docs/V0.9.0.md)。
+本仓库不包含完整角色资源、安装包、用户配置或密钥。新建 Orca 工作树时，从有权使用的本机开发副本复制以下三个资源目录，保持相对路径。请勿清空整个 `out`。
 
-Windows 10/11 独立桌宠，使用 Python 3.12。[V0.4 独立候选](docs/V0.4.md) 已接入星盘卡片、托盘菜单和设置，[V0.5 本机候选](docs/V0.5.md) 开始安装验证。[V0.5.1 稳定性候选](docs/V0.5.1.md) 已启动独立三天试用。实施规格以交接目录下的《Antigravity 专属猫娘桌宠独立工程与长期规划》为准。
+| 目录 | 内容 |
+| --- | --- |
+| `out/v184-final/package/AntigravityPet/assets` | 基础动作、索引与姿态过渡 |
+| `out/v19-polish` | 四套扩展造型的动作包 |
+| `out/v19-poses` | 关节姿态图层 |
 
-工程从空 Git 仓库建立。角色表现以行为规格和本地成片对照，独立实现的首批代码是素材测量工具。20 段参考成片留在原目录，来源和哈希见 [素材登记](docs/materials-local.json)。其中的分发状态供后续审查。
-
-## 本地验证
+使用 Windows x64、Python 3.12 和 Inno Setup 6。在仓库根目录执行以下 PowerShell 命令。已有虚拟环境可跳过第一行。
 
 ```powershell
-python -m pip install -r requirements-media.txt -r requirements-window.txt
-python -m unittest discover -s tests -v
-python tools/measure_media.py 'C:\path\to\catgirl-candidate' 'out/media-baseline.json'
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-window.txt -r requirements-media.txt PyInstaller==6.22.3
+.\.venv\Scripts\python.exe -m unittest discover -s tests
+.\.venv\Scripts\python.exe tools/build_release.py --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 ```
 
-素材测试以原始时长解码，测量 256、320、384、480px 裁剪后的预乘 RGBA 和 LZ4 单帧块。初步帧预算按最大实测帧大小乘以缓冲帧数估计。界面层性能在 V0.1 的 Qt 实绘中另测。
+安装包和自检报告写入 `out/release-2.0.1`。修改 [图标源文件](branding/antigravity.svg) 后运行 `.\.venv\Scripts\python.exe tools/build_icon.py` 更新多尺寸 ICO。此前的候选版构建脚本仅作历史记录。
 
-## 角色署名
+## 署名与使用范围
 
-角色原型：ZipZipPipe（胖次狐）／Gemini 娘；本项目定妆照为 AI 辅助二创。
+五套 Gemini 形象的原画作者均为 **ZipZipPipe（胖次狐）**，桌宠定妆照为 AI 辅助二次创作。感谢 Wunsch2048 的 [Codex 白龙桌宠](https://github.com/Wunsch2048/codex-bailong-desktop-pet) 以及早期贡献者。当前构建仅供个人非商业使用，请勿将角色与动画素材单独转发或重新授权。
 
-原型立绘见 [Pixiv《AI娘化》](https://www.pixiv.net/artworks/148186519) 第 5 张（p04）。作者要求署名、不可商用。随软件对外分发角色动画的权限尚未确认，本候选仅供内部非商业验证。
+[角色来源与使用范围](packaging/CHARACTER.md) · [历史版本许可](packaging/ORIGINAL-LICENSE.txt) · [Qt 与第三方声明](packaging/qt-6.9.2/NOTICE.md) · [2.0 验收记录](docs/V2.0-release.md)

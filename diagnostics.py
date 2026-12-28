@@ -8,12 +8,12 @@ import sys
 import threading
 import time
 
-VERSION = "2.0.0-local"
+VERSION = "2.0.1"
 FROZEN = getattr(sys, "frozen", False)
 MANIFEST = Path(sys.executable).with_name("build.json")
 if FROZEN:
     VERSION = json.loads(MANIFEST.read_text("utf8"))["version"]
-TITLE = f"Antigravity 猫娘桌宠 V{VERSION}"
+TITLE = f"Antigravity Pet {VERSION}"
 
 
 def digest(path):

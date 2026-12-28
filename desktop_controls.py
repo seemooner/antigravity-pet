@@ -280,8 +280,8 @@ class SettingsDialog(QDialog):
         self.refresh.setCurrentIndex(max(0, self.refresh.findData(options.refresh_minutes)))
         self.installed = login_start.managed_executable()
         self.autostart.setEnabled(bool(self.installed))
-        tip = "" if self.installed else "请先用 Install.ps1 安装并启动当前版本"
-        hint = "已关联当前安装版本" if self.installed else "请先用 Install.ps1 安装并启动当前版本"
+        tip = "" if self.installed else "请使用 Antigravity Pet 安装程序完成安装后再开启此选项"
+        hint = "已关联当前安装版本" if self.installed else "请使用 Antigravity Pet 安装程序完成安装后再开启此选项"
         try:
             self.autostart.setChecked(bool(self.installed and login_start.enabled(self.installed)))
         except OSError:

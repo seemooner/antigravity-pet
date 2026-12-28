@@ -880,6 +880,9 @@ class Astrolabe(QWidget):
 
 
 def tray_icon():
+    brand = Path(__file__).resolve().parent / "branding" / "antigravity.ico"
+    if brand.is_file():
+        return QIcon(str(brand))
     icon = QIcon()
     for side in (16, 24, 32, 48):
         pixels = QPixmap(side, side)
