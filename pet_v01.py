@@ -686,8 +686,7 @@ class Pet(QWidget):
             -dx * (1 - self.mix), -dy * (1 - self.mix))
 
     def frame_presentation(self):
-        if (not self.frame or self.frame[2].isNull()
-                or (self.dock and hasattr(self, "stars") and self.dock_phase != "slide")):
+        if not self.frame or self.frame[2].isNull():
             return None
         name, index = self.frame[:2]
         transform = body_transform(self.width(), self.life) if not self.dock and name not in ("desk", "quota") else QTransform()
@@ -911,8 +910,6 @@ class Pet(QWidget):
         x = area.left() if side == "left" else area.right() - self.width() + 1
         y = max(area.top(), min(self.y(), area.bottom() - self.height() + 1))
         self.dock = DockPlayback(side, self.now_ms())
-        if hasattr(self,'stars'):
-            self.dock.compact=True
         self.dock_screen = screen
         self.sync_focus()
         if hasattr(self, 'stars'):
@@ -928,8 +925,11 @@ class Pet(QWidget):
         frame = self.dock.sample(self.pack.tracks, now)
         policy = self.edge_policy
         random_paused = self.preferences is not None and not self.preferences.options.random_peek
-        policy.set_quota_active(hasattr(self,'stars') or random_paused or self.quota_ui.badge.underMouse()
-                                or self.quota_ui.detail.isVisible())
+        stars = getattr(self, "stars", None)
+        focus = getattr(getattr(self, "controls", None), "focus_session", None)
+        focusing = focus and focus.state.kind == "专注" and focus.alarm.isActive()
+        policy.set_quota_active(bool(random_paused or focusing or getattr(stars, "edge_hover", False)
+                                     or self.quota_ui.badge.underMouse() or self.quota_ui.detail.isVisible()))
         # The calibrated source clock owns all frames, including the seam into retract.
         if policy.phase == DockPhase.ENTER and frame.phase == "rest":
             policy.playback_finished(policy.current.sequence)
@@ -973,7 +973,7 @@ class Pet(QWidget):
             self.dock = self.dock_screen = self.dock_phase = None
             self.sync_focus()
             self.life_last_ns = time.perf_counter_ns()
-            if hasattr(self, 'stars'):
+            if not self.closing and hasattr(self, 'stars'):
                 self.stars.pending.start(0)
             self.wake()
             self.slide = 0.0
@@ -1116,6 +1116,9 @@ class Pet(QWidget):
         point = inverse.map(point)
         if self.alpha_at(surface, bounds, point) * opacity < 36:
             return None
+        if self.dock:
+            return "dock" if any(weight and clip.contains(point)
+                                 for _, _, clip, _, weight in regions) else None
         candidates = []
         for image, target, clip, geometry, weight in regions:
             if weight and clip.contains(point):
@@ -1133,13 +1136,13 @@ class Pet(QWidget):
         return None
 
     def mousePressEvent(self, event):
-        self.dismiss_reaction()
         if event.button() != Qt.LeftButton:
             return
-        region = self.region_at(event.position()) if not self.dock else None
-        if not self.dock and self.presented and not region:
+        region = self.region_at(event.position())
+        if (self.dock or self.presented) and not region:
             event.ignore()
             return
+        self.dismiss_reaction()
         position = event.globalPosition().toPoint()
         was_interaction = self.machine.update().action == Action.INTERACTION
         gesture = self.machine.press(self.point_fields(position))
@@ -1154,7 +1157,7 @@ class Pet(QWidget):
         self.drag_screen = QApplication.screenAt(position) or self.screen()
         self.setFocus()
         self.note("press", x=position.x(), y=position.y(), gesture=gesture)
-        self.hold_armed_pose = bool(was_interaction and self.presented
+        self.hold_armed_pose = bool(not self.dock and was_interaction and self.presented
                                     and self.presented[0] in INTERACTIONS)
         if not self.dock and not self.hold_armed_pose:
             self.sync_action()
@@ -1245,7 +1248,8 @@ class Pet(QWidget):
             self.hold_armed_pose = False
             self.note("release", x=self.x(), y=self.y(), gesture=gesture)
             if not self.dock:
-                self.play_tap_feedback(gesture, cursor is not None, self.press_region)
+                if self.press_region != "dock":
+                    self.play_tap_feedback(gesture, cursor is not None, self.press_region)
                 self.sync_action()
 
     def play_tap_feedback(self, gesture, accepted, region=None):

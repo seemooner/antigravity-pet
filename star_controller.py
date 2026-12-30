@@ -7,6 +7,17 @@ from star_panels import Surface, Q, T, TokenDialog, METRICS
 from star_layout import arrange
 
 
+def dock_ring(area, pet, side):
+    x = area.left() + 3 if side == "left" else area.right() - 56
+    inside = pet.right() + 9 if side == "left" else pet.left() - 62
+    y = max(area.top(), min(pet.center().y() - 27, area.bottom() - 53))
+    for left, top in ((x, pet.bottom() + 9), (x, pet.top() - 62), (inside, y)):
+        rect = QRect(left, top, 54, 54)
+        if area.contains(rect) and not rect.intersects(pet):
+            return {0: rect}
+    return {}
+
+
 class StarController(QObject):
     def __init__(self, pet, demo=False):
         super().__init__(pet)
@@ -21,6 +32,7 @@ class StarController(QObject):
         self.edge_button=self.windows[0].buttons["额度"][0]
         self.edge_button.installEventFilter(self)
         self.edge_press=None
+        self.edge_hover = False
         self.pending = QTimer(self)
         self.pending.setSingleShot(True)
         self.pending.timeout.connect(self.place)
@@ -178,7 +190,12 @@ class StarController(QObject):
 
     def eventFilter(self,obj,event):
         kind=event.type()
+        if self.pet.closing:
+            return False
         if obj==self.edge_button and self.pet.dock:
+            if kind in (QEvent.Enter, QEvent.Leave, QEvent.Hide):
+                self.edge_hover = kind == QEvent.Enter
+                self.pet.wake()
             if kind==QEvent.MouseButtonPress and event.button()==Qt.LeftButton:
                 self.edge_press=event.globalPosition().toPoint()
             elif kind==QEvent.MouseButtonRelease and event.button()==Qt.LeftButton and self.edge_press is not None:
@@ -227,13 +244,16 @@ class StarController(QObject):
         pet=p.frameGeometry().intersected(area)
         if p.dock:
             self.order.clear()
-            x=area.left()+3 if p.dock.side=="left" else area.right()-56
-            y=max(area.top(),min(pet.center().y()-27,area.bottom()-53))
-            geometry={0:QRect(x,y,54,54)}
+            geometry = dock_ring(area, pet, p.dock.side)
         else:
             geometry=arrange(area,pet,self.order)
-            if not p.preferences.options.show_capsule:
-                geometry.pop(0,None)
+        if not p.preferences.options.show_capsule:
+            geometry.pop(0,None)
+        if not p.dock or 0 not in geometry:
+            if p.dock and self.edge_hover:
+                p.wake()
+            self.edge_hover = False
+            self.edge_press = None
         self.windows[0].edge_mode(bool(p.dock))
         self.order=[k for k in self.order if k in geometry]
         for k,win in self.windows.items():
@@ -256,5 +276,11 @@ class StarController(QObject):
     def close(self):
         self.pending.stop()
         self.periodic.stop()
+        if self.screen:
+            try:
+                self.screen.availableGeometryChanged.disconnect(self.place)
+            except RuntimeError:
+                pass
+            self.screen = None
         for win in self.windows.values():
             win.hide()
