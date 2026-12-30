@@ -125,6 +125,35 @@ class ClassicLayersTests(unittest.TestCase):
         self.assertFalse(img.isNull())
         self.assertEqual((img.width(), img.height()), (320, 320))
 
+    @unittest.skipUnless(REAL_ASSETS.is_dir(), "Local V1.9 assets not present")
+    def test_compact_layers_match_full_canvas(self):
+        from PySide6.QtGui import QImage, QPainter
+        from pet_layers import _CLASSIC_SHAPES, fmt, poly, raster_frame
+        pack = MotionPack(REAL_ASSETS)
+        compact = build_classic_parts(pack)
+        body, parts, lids, rects = compact
+        self.assertLess(sum(im.sizeInBytes() for im in [body, *parts, lids]), 600_000)
+        idle = raster_frame(pack, "idle", 0)
+        full = []
+        for points, rect, part in zip(_CLASSIC_SHAPES, rects, parts, strict=True):
+            image = QImage(320, 320, fmt)
+            image.fill(0)
+            painter = QPainter(image)
+            painter.setClipPath(poly(points))
+            painter.drawImage(0, 0, idle)
+            painter.end()
+            self.assertEqual(image.copy(rect), part)
+            full.append(image)
+        original = (body, full, raster_frame(pack, "blink", 57), rects)
+        life = Life()
+        for i in (0, 5, 29, 48, 59):
+            life.ears[0].x, life.tail.x = i / 5, i / 2
+            life.blink, life.head.x = i % 2, i / 25
+            a = classic_frame(pack, life, compact)
+            b = classic_frame(pack, life, original)
+            # Qt interpolation can round a shifted texture coordinate by one level.
+            self.assertLessEqual(max(abs(x-y) for x, y in zip(a.constBits(), b.constBits())), 1)
+
 
 @unittest.skipUnless(REAL_ASSETS.is_dir(), "Local V1.9 assets not present")
 class PetV20IntegrationTests(unittest.TestCase):

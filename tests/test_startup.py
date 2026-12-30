@@ -7,6 +7,36 @@ import login_start
 
 
 class StartupTests(unittest.TestCase):
+    def setUp(self):
+        registry = patch.object(login_start, "winreg")
+        self.registry = registry.start()
+        self.registry.OpenKey.side_effect = FileNotFoundError
+        self.addCleanup(registry.stop)
+
+    def test_setup_registration_and_alternate_uninstaller_number(self):
+        with TemporaryDirectory() as tmp:
+            exe = Path(tmp).resolve() / "Antigravity Pet" / "AntigravityPet.exe"
+            exe.parent.mkdir()
+            exe.touch()
+            uninstaller = exe.with_name("unins007.exe")
+            uninstaller.touch()
+            self.assertFalse(login_start.is_setup_install(exe))
+            self.registry.OpenKey.side_effect = None
+            values = {"InstallLocation": str(exe.parent), "UninstallString": f'"{uninstaller}"'}
+            self.registry.QueryValueEx.side_effect = lambda _, name: (values[name], 1)
+            self.assertTrue(login_start.is_setup_install(exe))
+            for name, replacement in (
+                ("InstallLocation", str(exe.parent.parent)),
+                ("UninstallString", f'"{exe.with_name("unins008.exe")}"'),
+                ("UninstallString", f'"{uninstaller}" /SILENT'),
+                ("UninstallString", f'"{exe.parent.parent / uninstaller.name}"'),
+            ):
+                with self.subTest(name=name, replacement=replacement):
+                    original = values[name]
+                    values[name] = replacement
+                    self.assertFalse(login_start.is_setup_install(exe))
+                    values[name] = original
+
     def test_source_never_registers(self):
         self.assertIsNone(login_start.managed_executable())
         with self.assertRaises(OSError):

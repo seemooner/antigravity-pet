@@ -1,12 +1,15 @@
 """Live wardrobe for the five approved costumes."""
 from dataclasses import replace
+from functools import lru_cache
+import json
 from math import exp, tanh
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QSize, QRectF
 from PySide6.QtGui import QImage, QPainter, QPixmap, QIcon
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QVBoxLayout, QPushButton,
-                              QToolButton, QCheckBox, QLabel, QButtonGroup)
+                              QToolButton, QCheckBox, QLabel, QButtonGroup, QMessageBox)
+from diagnostics import FROZEN, MANIFEST, digest
 from motion import MotionPack, FrameBuffer
 from pet_preferences import COSTUMES
 from star_card_style import PALETTES
@@ -19,11 +22,10 @@ ACCENTS = dict(rainbow=("#ffb1c6", "#a33561"), carbon=("#dfb8fa", "#733f8c"),
 
 
 def costume_pack(folder, base):
-    import json
     from motion import Track
     from costume_motion import RIGGED
     pack = MotionPack(folder)
-    live = json.loads((folder/"index.json").read_text("utf8")).get("live_tracks", [])
+    live = pack.live_tracks
     if live:
         if set(live) != RIGGED or set(live) & pack.tracks.keys() or pack.size != 320:
             raise ValueError("Unsupported live pose set")
@@ -35,22 +37,83 @@ def costume_pack(folder, base):
     return pack
 
 
+RESOURCE_ERRORS = (OSError, KeyError, ValueError, IndexError, TypeError, OverflowError)
+
+
+def visible_image(image):
+    if image.isNull():
+        return False
+    alpha = image.convertToFormat(QImage.Format_Alpha8)
+    pixels = alpha.constBits()
+    stride, width = alpha.bytesPerLine(), alpha.width()
+    return any(any(pixels[start:start + width]) for start in range(0, len(pixels), stride))
+
+
+@lru_cache(maxsize=32)
+def asset_digest(path, _file_state):
+    return digest(path)
+
+
+def verify_costume_files(atlas, folder):
+    if not FROZEN:
+        return
+    manifest = json.loads(MANIFEST.read_text("utf8"))
+    if not isinstance(manifest, dict):
+        raise ValueError("Invalid build manifest")
+    expected = manifest.get("assets")
+    require_all = manifest.get("asset_layout") == "wardrobe-v1"
+    if expected is None:
+        if require_all or "assets" in manifest:
+            raise ValueError("Invalid build manifest assets")
+        expected = {}
+    elif not isinstance(expected, dict):
+        raise ValueError("Invalid build manifest assets")
+    for path in (atlas, folder / "index.json", folder / "frames.bin"):
+        recorded = expected.get(path.relative_to(ROOT).as_posix())
+        if recorded is None:
+            if require_all:
+                raise ValueError("Missing costume resource hash")
+            continue
+        if not isinstance(recorded, str):
+            raise ValueError("Invalid costume resource hash")
+        stat = path.stat()
+        if asset_digest(path, (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)) != recorded:
+            raise ValueError("Costume resource hash mismatch")
+
+
+def checked_pack(pet, key):
+    if key == "original":
+        return pet.base_pack
+    atlas_path = ROOT / "v19-poses" / f"{STYLES[key]}.png"
+    folder = ROOT / "v19-polish" / key
+    verify_costume_files(atlas_path, folder)
+    atlas = QImage(str(atlas_path))
+    if atlas.width() < 626 or atlas.height() < 313:
+        raise ValueError("Invalid costume atlas")
+    for x in (0, 313):
+        if not visible_image(atlas.copy(x, 0, 313, 313)):
+            raise ValueError("Empty costume pose")
+    pack = costume_pack(folder, pet.base_pack)
+    if any(pack.tracks[name].ends != track.ends for name, track in pet.base_pack.tracks.items()):
+        raise ValueError("Costume timing mismatch")
+    with pack.batch_reader():
+        for name, track in pack.tracks.items():
+            first = next((i for i, frame in enumerate(track.frames) if frame[1]), 0)
+            pack.decode(name, first)
+    from tools.rig_v19_r5 import layers
+    layers(STYLES[key])
+    return pack
+
+
 def wear(pet, key, match):
     if pet.costume != key:
-        pack = pet.base_pack
-        if key != "original":
-            try:
-                atlas = ROOT / "v19-poses" / f"{STYLES[key]}.png"
-                if QImage(str(atlas)).isNull():
-                    return False
-                pack = costume_pack(ROOT / "v19-polish" / key, pet.base_pack)
-                if any(pack.tracks[k].ends != t.ends for k, t in pet.base_pack.tracks.items()):
-                    return False
-                pack.decode("quota", 0)
-                from tools.rig_v19_r5 import layers
-                layers(STYLES[key])
-            except (OSError, KeyError, ValueError, IndexError):
-                return False
+        try:
+            pack = checked_pack(pet, key)
+            track = pack.tracks[pet.action]
+            index = pet.frame[1] if pet.frame and pet.frame[0] == pet.action else 0
+            pack.decode(pet.action, min(index, len(track.frames) - 1))
+        except RESOURCE_ERRORS:
+            return False
         pet.buffer.close()
         pet.pack = pack
         pet.buffer = FrameBuffer(pack)
@@ -142,17 +205,23 @@ class Wardrobe(QDialog):
         cards.setSpacing(8)
         layout.addLayout(cards)
         self.group = QButtonGroup(self)
+        self.unavailable = set()
         for i, key in enumerate(COSTUMES):
             b = QToolButton()
             b.setText(LABELS[i])
             b.setCheckable(True)
             b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
             b.setIconSize(QSize(128, 128))
-            if key == "original" or (ROOT/"v19-poses"/f"{STYLES[key]}.png").is_file():
-                b.setIcon(QIcon(QPixmap.fromImage(thumbnail(pet, key))))
-            else:
-                b.setEnabled(False)
+            b.setFocusPolicy(Qt.StrongFocus)
             self.group.addButton(b, i)
+            try:
+                checked_pack(pet, key)
+                image = thumbnail(pet, key)
+                if not visible_image(image):
+                    raise ValueError("Empty costume thumbnail")
+                b.setIcon(QIcon(QPixmap.fromImage(image)))
+            except RESOURCE_ERRORS:
+                self.disable_costume(i)
             cards.addWidget(b)
         self.match = QCheckBox("额度星盘与 Token 面板跟随服装配色")
         self.match.setChecked(pet.preferences.options.match_colors)
@@ -161,26 +230,54 @@ class Wardrobe(QDialog):
         row.addWidget(self.match)
         row.addStretch()
         cancel = QPushButton("取消")
-        apply = QPushButton("应用造型")
-        apply.setObjectName("apply")
-        apply.setDefault(True)
+        self.apply = QPushButton("应用造型")
+        self.apply.setObjectName("apply")
+        self.apply.setDefault(True)
         row.addWidget(cancel)
-        row.addWidget(apply)
+        row.addWidget(self.apply)
         cancel.clicked.connect(self.reject)
-        apply.clicked.connect(self.commit)
+        self.apply.clicked.connect(self.commit)
         self.group.idClicked.connect(self.preview)
-        self.match.toggled.connect(lambda: self.preview(self.group.checkedId()))
+        self.match.toggled.connect(lambda: self.preview(self.group.checkedId(), move_focus=False))
+        self.notice = QLabel()
+        self.notice.setWordWrap(True)
+        self.notice.setTextFormat(Qt.PlainText)
+        layout.addWidget(self.notice)
         self.preview(COSTUMES.index(pet.costume))
+        if not any(b.isEnabled() for b in self.group.buttons()):
+            cancel.setFocus()
 
-    def preview(self, i):
-        key = COSTUMES[i]
-        if not wear(self.pet, key, self.match.isChecked()):
-            self.group.button(COSTUMES.index(self.pet.costume)).setChecked(True)
-            self.heading.setText("服装资源不完整，已保留当前造型")
-            return
-        self.group.button(i).setChecked(True)
-        self.group.button(i).setFocus()
-        self.heading.setText(f"<b style='font-size:20px'>星穹衣橱</b>　{LABELS[i]} · 试穿中")
+    def disable_costume(self, i):
+        self.unavailable.add(i)
+        button = self.group.button(i)
+        name = f"{LABELS[i]} · 不可用"
+        button.setText(name)
+        button.setAccessibleName(name)
+        button.setToolTip("缩略图或造型资源缺失、损坏。")
+        button.setEnabled(False)
+
+    def preview(self, i, *, move_focus=True):
+        current = COSTUMES.index(self.pet.costume)
+        if i >= 0 and i not in self.unavailable:
+            if wear(self.pet, COSTUMES[i], self.match.isChecked()):
+                current = i
+            else:
+                self.disable_costume(i)
+        selected = self.group.button(current)
+        self.group.setExclusive(False)
+        for button in self.group.buttons():
+            button.setChecked(button is selected and selected.isEnabled())
+        self.group.setExclusive(True)
+        self.apply.setEnabled(selected.isEnabled())
+        focus = selected if selected.isEnabled() else next((b for b in self.group.buttons() if b.isEnabled()), None)
+        if focus and move_focus:
+            focus.setFocus()
+        self.heading.setText(f"<b style='font-size:20px'>星穹衣橱</b>　{LABELS[current]}")
+        names = "、".join(LABELS[index] for index in sorted(self.unavailable))
+        self.notice.setText(f"{names} 的造型资源不可用。" if names else "")
+        self.style_for(COSTUMES[current])
+
+    def style_for(self, key):
         theme = self.pet.preferences.options.theme
         bg, soft, border, ink, muted, accent, _, _ = PALETTES[theme]
         if key in ACCENTS:
@@ -190,14 +287,18 @@ class Wardrobe(QDialog):
             QWidget {{color:{ink}; font:14px "Microsoft YaHei UI"}}
             QToolButton, QPushButton {{background:{soft};border:2px solid {soft};border-radius:14px;padding:7px 3px}}
             QToolButton:hover, QPushButton:hover {{border-color:{muted}}}
-            QToolButton:focus {{border-color:{muted};border-style:dotted}}
             QToolButton:checked {{border:2px solid {accent};color:{accent}}}
+            QToolButton:disabled, QPushButton:disabled {{color:{muted};border-color:{soft}}}
+            QToolButton:focus {{border-color:{ink};border-style:dotted}}
             QPushButton {{padding:7px 17px}}
             QPushButton#apply {{background:{accent};color:{bg};font-weight:bold;border-color:{accent}}}
+            QPushButton#apply:disabled {{background:{soft};color:{muted};border-color:{soft}}}
             QPushButton:focus {{border-color:{ink}}}
         """)
 
     def commit(self):
+        if not self.apply.isEnabled():
+            return
         prefs = self.pet.preferences
         if prefs.save(replace(prefs.options, costume=self.pet.costume, match_colors=self.match.isChecked())):
             self.accept()
@@ -206,5 +307,13 @@ class Wardrobe(QDialog):
 
     def reject(self):
         options = self.pet.preferences.options
-        wear(self.pet, options.costume, options.match_colors)
+        if not wear(self.pet, options.costume, options.match_colors):
+            fallback = options.costume != "original" and wear(self.pet, "original", options.match_colors)
+            text = (
+                "原造型资源不可用，已临时切回原版造型，已保存设置保持不变。"
+                if fallback else
+                "原造型资源不可用，未能恢复原造型，已保存设置保持不变。"
+            )
+            self.notice.setText(text)
+            QMessageBox.warning(self, "星穹衣橱", text)
         super().reject()

@@ -69,6 +69,7 @@ class DockQuota:
         self.client = client
         self.group = ""
         self.preferred_group = pet.preferences.options.quota_group if pet.preferences else ""
+        self.group_save_failed = False
 
         flags = Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
         self.badge = QToolButton(pet)
@@ -187,9 +188,11 @@ class DockQuota:
             self.history_view.set_theme(theme)
 
     def select(self, group):
-        self.preferred_group = group
-        if self.pet.preferences:
-            self.pet.preferences.select_group(group)
+        if not group:
+            return
+        self.group_save_failed = bool(self.pet.preferences and not self.pet.preferences.select_group(group))
+        if not self.group_save_failed:
+            self.preferred_group = group
         self.update_readings()
 
     @staticmethod
@@ -280,6 +283,8 @@ class DockQuota:
             self.dial.set_reading(DEMO_GROUPS[self.group] / 100, "剩余额度", stale=False)
             self.reading.setText(f"{self.group} 剩余 {percent}")
 
+        if self.group_save_failed:
+            status = f"无法保存额度组，已保留之前的选择。\n{status}"
         self.status.setText(status)
         self.badge.setText(percent)
         self.badge.setToolTip(f"{self.group}  {percent} · {freshness_label}\n{status}".strip())

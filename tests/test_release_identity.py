@@ -20,9 +20,14 @@ class ReleaseTests(TestCase):
             exe = root/"Programs/AntigravityPet/AntigravityPet.exe"
             exe.parent.mkdir(parents=True)
             exe.touch()
-            (exe.parent/"unins000.exe").touch()
-            link = root/"AntigravityPet.lnk"
-            with mock.patch.object(login_start.sys,"executable",str(exe)), mock.patch.dict("os.environ",LOCALAPPDATA=directory), mock.patch.object(login_start,"startup_link",return_value=link):
+            uninstaller = exe.with_name("unins003.exe")
+            uninstaller.touch()
+            link = root/"Antigravity Pet.lnk"
+            with mock.patch.object(login_start.sys, "executable", str(exe)), \
+                 mock.patch.object(login_start, "winreg") as registry, \
+                 mock.patch.object(login_start, "startup_link", return_value=link):
+                values = {"InstallLocation": str(exe.parent), "UninstallString": f'"{uninstaller}"'}
+                registry.QueryValueEx.side_effect = lambda _, name: (values[name], 1)
                 self.assertEqual(login_start.managed_executable(), exe)
                 login_start.configure(exe, True)
                 self.assertTrue(login_start.enabled(exe))

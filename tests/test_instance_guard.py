@@ -1,11 +1,15 @@
 from pathlib import Path
+import subprocess
+import sys
+import time
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import MagicMock, patch
 
 from PySide6.QtCore import QCoreApplication, QLockFile
+from PySide6.QtTest import QTest
 
-from instance_guard import Instance
+from instance_guard import Instance, LaunchResult
 
 
 class InstanceGuardTests(unittest.TestCase):
@@ -86,19 +90,59 @@ class InstanceGuardTests(unittest.TestCase):
                 # Trigger the connected slot directly and verify all queued peers drain.
                 slot = srv.newConnection.connect.call_args.args[0]
                 slot()
+                self.assertEqual(calls, [])
+                for peer in (peer1, peer2):
+                    peer.read.return_value = b"\x02"
+                    peer.readyRead.connect.call_args.args[0]()
+                    self.assertEqual([call.args for call in peer.write.call_args_list], [(b"\x01",), (b"\x03",)])
+                    peer.disconnectFromServer.assert_called_once()
+                    peer.disconnected.connect.assert_called_once_with(peer.deleteLater)
                 self.assertEqual(calls, ["activated", "activated"])
-                peer1.close.assert_called_once()
-                peer1.deleteLater.assert_called_once()
-                peer2.close.assert_called_once()
-                peer2.deleteLater.assert_called_once()
 
                 sock_ok = MagicMock()
                 sock_ok.waitForConnected.return_value = True
                 sock_fail = MagicMock()
                 sock_fail.waitForConnected.return_value = False
-                socket_cls.side_effect = [sock_ok, sock_fail]
+                sock_ok.bytesAvailable.return_value = 0
+                sock_ok.waitForReadyRead.return_value = True
+                sock_ok.read.side_effect = [b"\x01", b"\x03"]
+                sock_ok.write.return_value = 1
+                no_ack = MagicMock()
+                no_ack.waitForConnected.return_value = True
+                no_ack.bytesAvailable.return_value = 0
+                no_ack.waitForReadyRead.return_value = False
+                socket_cls.side_effect = [sock_ok, sock_fail, no_ack]
 
                 self.assertTrue(inst.notify())
                 sock_ok.connectToServer.assert_called_once_with(inst.name)
                 sock_ok.disconnectFromServer.assert_called_once()
                 self.assertFalse(inst.notify())
+                self.assertFalse(inst.notify())
+
+    def test_real_local_socket_ack_and_timeout_keep_one_owner(self):
+        code = ("import sys; from PySide6.QtCore import QCoreApplication; "
+                "from instance_guard import Instance; app = QCoreApplication([]); "
+                "print(Instance(sys.argv[1]).start().name)")
+        with TemporaryDirectory() as tmp:
+            profile = Path(tmp) / "isolated.ini"
+            first = Instance(profile)
+            self.assertIs(first.start(), LaunchResult.PRIMARY)
+            try:
+                for expected in (LaunchResult.UNREACHABLE, LaunchResult.ACTIVATED):
+                    calls = []
+                    if expected is LaunchResult.ACTIVATED:
+                        first.attach(lambda: calls.append("activated"))
+                    with subprocess.Popen([sys.executable, "-B", "-c", code, str(profile)],
+                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as child:
+                        deadline = time.monotonic() + 8
+                        while child.poll() is None and time.monotonic() < deadline:
+                            QTest.qWait(10)
+                        if child.poll() is None:
+                            child.kill()
+                        stdout, stderr = child.communicate()
+                        self.assertEqual(child.returncode, 0, stderr)
+                        self.assertEqual(stdout.strip(), expected.name)
+                    if expected is LaunchResult.ACTIVATED:
+                        self.assertEqual(calls, ["activated"])
+            finally:
+                first.close()

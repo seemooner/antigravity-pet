@@ -1,0 +1,17 @@
+{
+  "base_files": ["frames.bin", "index.json", "pose-transitions.json"],
+  "wardrobe_files": [
+    "v19-polish/rainbow/frames.bin", "v19-polish/rainbow/index.json",
+    "v19-polish/carbon/frames.bin", "v19-polish/carbon/index.json",
+    "v19-polish/volt/frames.bin", "v19-polish/volt/index.json",
+    "v19-polish/soda/frames.bin", "v19-polish/soda/index.json",
+    "v19-poses/0.png", "v19-poses/1.png", "v19-poses/2.png", "v19-poses/3.png"
+  ],
+  "profiles": [
+    {"id": "wardrobe-v1", "since": "1.9.0", "wardrobe": true, "tracks": 23, "frames": 2924},
+    {"id": "motion-v3", "since": "1.6.1", "wardrobe": false, "tracks": 23, "frames": 2924},
+    {"id": "motion-v2", "since": "1.6.0", "wardrobe": false, "tracks": 24, "frames": 2930},
+    {"id": "motion-v1", "since": "0.0.0", "wardrobe": false, "tracks": 20, "frames": 2462}
+  ],
+  "canvas": 320
+}

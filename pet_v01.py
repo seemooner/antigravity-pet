@@ -6,9 +6,9 @@ from pathlib import Path
 import sys
 import time
 
-from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, Qt, QTimer
-from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import QApplication, QMenu, QWidget
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QImage, QPainter, QTransform
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QWidget
 
 from action_state import Action, ActionMachine, Phase
 from companion_state import MILESTONES, CompanionStore, resolve_stage, tune_tap_feedback
@@ -21,7 +21,7 @@ from edge_dock import DockPhase, EdgeDockPolicy, PlaybackIntent
 from frame_clock import next_delay
 from idle_policy import IdlePolicy
 from mood_expression import draw_expression
-from pet_layers import apply_body_transform, build_classic_parts, classic_frame, classic_supported
+from pet_layers import body_transform, build_classic_parts, classic_frame, classic_supported, live_pose_key
 from pet_life import Life
 from pupil_follow import Pupils, centres
 from pet_behavior import Attention, Gaze, Mood, pose, tap_region, tap_track
@@ -109,11 +109,15 @@ class Pet(QWidget):
         self.presented = None
         self.composite = None
         self.source_surface = None
+        self._bridge_buffers = []
+        self._paint_key = self._paint_hit = self._source_hit = None
+        self._frame_pose = None
         self.entry_map = entries
         self.entry = None
         self.source_frame = None
         self.mix = 1.0
         self.first_entry_ready = False
+        self.entry_started_ms = self.now_ms()
         self.changed = 0
         self.settle_y = 0.
         self.action = None
@@ -154,7 +158,9 @@ class Pet(QWidget):
         self.last_reaction = None
         self.companion.record_presence()
         self.sync_action()
-        self.buffer.get(0)  # Decode the first pose while the tray is being prepared.
+        # Live idle uses the layer rig, never the prefetched raster frames.
+        if self.action != "idle" or not classic_supported(self.base_pack):
+            self.buffer.get(0)
         if preferences:
             self.controls = DesktopControls(self, preferences)
             self.controls.start()
@@ -287,6 +293,8 @@ class Pet(QWidget):
                     self.life.clear_interrupt()
             self.source_frame = self.presented if self.entry else None
             self.source_surface = self.composite if self.entry else None
+            self._source_hit = self._paint_hit if self.entry else None
+            self.entry_started_ms = self.now_ms()
             self.first_entry_ready = False
             self.mix = 0.0 if self.entry else 1.0
             if track == "idle":
@@ -311,7 +319,7 @@ class Pet(QWidget):
         if size not in (256, 320) or (self.width(), self.height()) == (size, size):
             return
         old_center = self.geometry().center()
-        self.composite = None
+        self.composite = self._paint_hit = self._paint_key = None
         self.setFixedSize(size, size)
         if self.dock and self.dock_screen:
             area = self.dock_screen.availableGeometry()
@@ -461,7 +469,6 @@ class Pet(QWidget):
             if self.dock_phase == "rest":
                 self.quota_ui.anchor()
         slide = dock_frame.slide if dock_frame else 0.0
-        slide_changed = self.slide != slide
         self.slide = slide
         state = self.sync_action(dock_frame)
         action = self.action
@@ -482,7 +489,8 @@ class Pet(QWidget):
         elif self.entry:
             selected = self.entry.frame
             start = track.ends[selected - 1] if selected else 0
-            elapsed, amount = self.entry.sample(state.progress, track.ends[-1], start)
+            entry_age = self.now_ms() - self.entry_started_ms
+            elapsed, amount = self.entry.sample(entry_age / track.ends[-1], track.ends[-1], start)
             if not self.first_entry_ready:
                 elapsed, amount = start, 0.0
         elif action in LOOPS:
@@ -516,7 +524,6 @@ class Pet(QWidget):
             eyes = centres(action, (track.ends[index-1] if index else 0) / track.ends[-1])
         if self.settle_y and index and track.ends[index-1] >= 180:
             self.settle_y = 0.
-        before = self.pupils.offsets
         point = None
         if eyes:
             cursor = QCursor.pos()
@@ -546,11 +553,18 @@ class Pet(QWidget):
                 16 if (self.life.is_active() or action != "idle" or cursor_active)
                 else (50 if self.idle_policy.activity == "quiet" else 33)
             )
-            delay = life_delay if delay is None else min(delay, life_delay)
+            # A live idle pose is sampled from the monotonic life clock. Source
+            # frame boundaries would add short, uneven ticks between samples.
+            if action == "idle" and amount >= 1 and not self.settle_y:
+                delay = life_delay
+            else:
+                delay = life_delay if delay is None else min(delay, life_delay)
         self.schedule(delay)
         moved = False
+        frame_pose = None
         if live_mode in ("interrupt", "grab_rig", "rig"):
-            from wardrobe import pose
+            from costume_motion import draw
+            from wardrobe import STYLES
             if live_mode == "interrupt":
                 render_action = self.interrupt_track
                 phase = min(1.0, self.interrupt_phase + (self.life.clock - self.interrupt_started) / self.interrupt_duration_s)
@@ -561,29 +575,36 @@ class Pet(QWidget):
                 render_action = action
                 dur = max(1, track.ends[-1])
                 phase = (elapsed % dur) / dur if action in LOOPS else min(1.0, max(0.0, elapsed / dur))
-            image, moved = pose(self, render_action, index, point, phase=phase, life=self.life)
+            phase = round(phase, 3)
+            key = (self.costume, live_pose_key(self.life, phase=phase, track=render_action))
+            moved = key != self.pose_key
+            if moved:
+                gaze = None if render_action == "tail_glance" else self.life.gaze
+                self.pose_image = draw(None, 1, render_action, phase, STYLES[self.costume], gaze, self.life)
+                self.pose_key = key
+            image = self.pose_image
+            frame_pose = (render_action, phase)
             pixels = b""
         elif live_mode == "classic":
             if self._classic_parts is None:
                 self._classic_parts = build_classic_parts(self.base_pack)
-            ckey = ("original", action, round(self.life.clock, 4))
-            moved = (ckey != self._classic_key) or not self.frame or self.frame[0] != action
+            ckey = live_pose_key(self.life)
+            moved = ckey != self._classic_key or not self.frame or not self._live_frame
             if moved:
                 image = classic_frame(self.base_pack, self.life, self._classic_parts)
                 self._classic_key = ckey
             else:
                 image = self.frame[2]
             pixels = b""
-        if self.frame and self.frame[:2] == (action, index) and not (live_mode is not None and moved):
-            if amount != self.mix or slide_changed or self.gaze or before != self.pupils.offsets:
-                self.mix = amount
-                self.update()
+        if (self.frame and self.frame[:2] == (action, index)
+                and self._live_frame == bool(live_mode) and not moved
+                and (not live_mode or self.frame[2] is image)):
+            self.mix = amount
+            self.request_frame_paint()
             return
         if live_mode is not None:
-            self._live_frame = True
             bbox = (0, 0, 320, 320)
         else:
-            self._live_frame = False
             if self.frame is None and getattr(self, "switching_costume", False):
                 # Avoid a blank pet while the replacement buffer warms up.
                 pixels = self.pack.decode(action, index)
@@ -592,6 +613,7 @@ class Pet(QWidget):
             self.switching_costume = False
             if pixels is None:
                 self.schedule(2)
+                self.request_frame_paint()
                 return
             _, _, x, y, w, h, _ = track.frames[index]
             image = QImage(pixels, w, h, w * 4, QImage.Format_RGBA8888_Premultiplied) if pixels else QImage()
@@ -599,12 +621,14 @@ class Pet(QWidget):
         self.switching_costume = False
         first = not self.frame or self.frame[0] != action
         self.frame = (action, index, image, pixels, bbox)
+        self._live_frame = bool(live_mode)
+        self._frame_pose = frame_pose
         self.first_entry_ready = True
         self.mix = amount
         self.changed += 1
         if self.trace and (first or index == 0 or (self.changed % 12 == 0)):
             self.note("frame", index=index, bridge_mix=round(amount, 3))
-        self.update()
+        self.request_frame_paint()
 
     def image_rect(self, frame):
         action, _, _, pixels, (x, y, w, h) = frame
@@ -627,39 +651,88 @@ class Pet(QWidget):
             dy += self.settle_y*t*t*(3-2*t)*self.height()/320
         return QRectF(dx + x * scale, dy + y * scale, w * scale, h * scale)
 
-    def bridge_image(self, target):
+    def bridge_image(self, targets):
         dpr = self.devicePixelRatioF()
         size = QSize(round(self.width() * dpr), round(self.height() * dpr))
-        surface = QImage(size, QImage.Format_ARGB32_Premultiplied)
-        surface.setDevicePixelRatio(dpr)
+        # An interrupted bridge keeps its previous output as a read-only source.
+        self._bridge_buffers = [image for image in self._bridge_buffers
+                                if image.size() == size and image.devicePixelRatio() == dpr]
+        surface = next((image for image in self._bridge_buffers if image is not self.source_surface), None)
+        if surface is None:
+            surface = QImage(size, QImage.Format_ARGB32_Premultiplied)
+            surface.setDevicePixelRatio(dpr)
+            self._bridge_buffers.append(surface)
         surface.fill(Qt.transparent)
         painter = QPainter(surface)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        amount = self.mix
-        dx = self.entry.dx * self.width()
-        dy = self.entry.dy * self.height()
-        painter.setOpacity(1 - amount)
-        if self.source_surface is not None:
-            old = QRectF(self.rect()).translated(dx * amount, dy * amount)
-            painter.drawImage(old, self.source_surface)
-        else:
-            old = self.image_rect(self.source_frame).translated(dx * amount, dy * amount)
-            painter.drawImage(old, self.source_frame[2])
+        old, incoming = targets
+        painter.setOpacity(1 - self.mix)
+        painter.drawImage(old, self.source_surface if self.source_surface is not None else self.source_frame[2])
         painter.setCompositionMode(QPainter.CompositionMode_Plus)
-        painter.setOpacity(amount)
-        painter.drawImage(target.translated(-dx * (1-amount), -dy * (1-amount)), self.frame[2])
+        painter.setOpacity(self.mix)
+        painter.drawImage(incoming, self.frame[2])
         painter.end()
         return surface
+
+    def bridge_targets(self, target):
+        dx, dy = self.entry.dx * self.width(), self.entry.dy * self.height()
+        old = QRectF(self.rect()) if self.source_surface is not None else self.image_rect(self.source_frame)
+        return old.translated(dx * self.mix, dy * self.mix), target.translated(
+            -dx * (1 - self.mix), -dy * (1 - self.mix))
+
+    def frame_presentation(self):
+        if (not self.frame or self.frame[2].isNull()
+                or (self.dock and hasattr(self, "stars") and self.dock_phase != "slide")):
+            return None
+        name, index = self.frame[:2]
+        transform = body_transform(self.width(), self.life) if not self.dock and name not in ("desk", "quota") else QTransform()
+        target = self.image_rect(self.frame)
+        if self.dock and name == "idle" and self.dock_phase in ("slide", "enter"):
+            direction = -1 if self.dock.side == "left" else 1
+            shift = 1.0 if self.dock_phase == "enter" else self.slide
+            target.translate(direction * self.width() * shift, 0)
+        frozen = name != self.action and self.composite is not None
+        bridge = bool(self.source_frame and self.entry and self.mix < 1.0 and name == self.action)
+        eyes, expression = (), None
+        if not frozen and self.costume == "original" and not self.dock and self.idle_policy.activity != "quiet":
+            ends = self.pack.tracks[name].ends
+            progress = (ends[index-1] if index else 0) / ends[-1]
+            if not self._live_frame and self.mix >= 1 and name == self.action:
+                if any(dx*dx + dy*dy >= .07**2 for dx, dy in self.pupils.offsets):
+                    eyes = centres(name, progress)
+            age = self.now_ms() - self.mood.changed
+            mood = self.mood.read()
+            if self.mix >= .95 and mood != "calm" and 0 <= age < 1750:
+                expression = (name, progress, mood, age // 16 * 16)
+        return transform, target, frozen, bridge, eyes, expression
+
+    def request_frame_paint(self):
+        presentation = self.frame_presentation()
+        key = None
+        if presentation is not None:
+            transform, target, frozen, bridge, eyes, expression = presentation
+            source = (id(self.source_frame), id(self.source_surface), self.entry, self.mix) if bridge else None
+            gaze = tuple((round(dx, 2), round(dy, 2)) for dx, dy in self.pupils.offsets) if eyes else ()
+            image = self.composite if frozen else self.frame[2]
+            key = (image.cacheKey(), transform, target, frozen, source, eyes, gaze, expression)
+        if key != self._paint_key:
+            self._paint_key = key
+            self.update()
+
+    def region_geometry(self, frame, live, pose=None):
+        name, index = frame[:2]
+        ends = self.pack.tracks[name].ends
+        name, progress = pose or (name, (ends[index-1] if index else 0) / ends[-1])
+        return frame[4], 320 if live else self.pack.size, name, progress
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setCompositionMode(QPainter.CompositionMode_Source)
         painter.fillRect(self.rect(), Qt.transparent)
-        if self.dock and hasattr(self,"stars") and self.dock_phase!="slide":
-            painter.end()
-            return
         painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        previous_hit, self._paint_hit = self._paint_hit, None
+        presentation = self.frame_presentation()
         if self.costume_start is not None:
             # A brief ease-in keeps a single silhouette, including during hand poses.
             t = min(1., max(0., (self.now_ms() - self.costume_start) / 165))
@@ -668,36 +741,50 @@ class Pet(QWidget):
             else:
                 painter.setOpacity(.80 + .20 * t*t*(3-2*t))
                 self.costume_timer.start(16)
-        if self.frame and not self.frame[2].isNull():
-            body_transformed = not self.dock and self.frame[0] not in ("desk", "quota")
-            if body_transformed:
-                painter.save()
-                apply_body_transform(painter, self.width(), self.life)
-            if self.frame[0] != self.action and self.composite is not None:
+        if presentation is not None:
+            transform, target, frozen, bridge, eyes, expression = presentation
+            painter.setWorldTransform(transform, True)
+            opacity = painter.opacity()
+            if frozen:
                 painter.drawImage(QRectF(self.rect()), self.composite)
+                if previous_hit:
+                    self._paint_hit = (transform.inverted()[0], *previous_hit[1:4], opacity)
             else:
-                target = self.image_rect(self.frame)
-                if self.dock and self.frame[0] == "idle" and self.dock_phase in ("slide", "enter"):
-                    direction = -1 if self.dock.side == "left" else 1
-                    shift = 1.0 if self.dock_phase == "enter" else self.slide
-                    target.translate(direction * self.width() * shift, 0)
-                if self.source_frame and self.entry and self.mix < 1.0 and self.frame[0] == self.action:
-                    self.composite = self.bridge_image(target)
-                    painter.drawImage(QRectF(self.rect()), self.composite)
+                surface = self.frame[2]
+                bounds = target
+                geometry = self.region_geometry(self.frame, self._live_frame, self._frame_pose)
+                regions = [(surface, target, target, geometry, 1.)]
+                if bridge:
+                    old, incoming = self.bridge_targets(target)
+                    self.composite = surface = self.bridge_image((old, incoming))
+                    bounds = QRectF(self.rect())
+                    regions = [(self.frame[2], incoming, bounds, geometry, self.mix)]
+                    if self.source_surface is None:
+                        live = self.source_frame[4] == (0, 0, 320, 320) and not self.source_frame[3]
+                        geometry = self.region_geometry(self.source_frame, live)
+                        regions.append((self.source_frame[2], old, bounds, geometry, 1 - self.mix))
+                    elif self._source_hit:
+                        _, _, source_bounds, source_regions, _ = self._source_hit
+                        mapping = QTransform()
+                        mapping.translate(old.x(), old.y())
+                        mapping.scale(old.width() / source_bounds.width(), old.height() / source_bounds.height())
+                        mapping.translate(-source_bounds.x(), -source_bounds.y())
+                        for original, rect, clip, geometry, weight in source_regions:
+                            weight *= 1 - self.mix
+                            if weight >= 1 / 255:
+                                mapped_clip = mapping.mapRect(clip).intersected(bounds)
+                                regions.append((original, mapping.mapRect(rect), mapped_clip, geometry, weight))
                 else:
                     self.composite = None
-                    painter.drawImage(target, self.frame[2])
+                    if self.mix >= 1:
+                        self.source_frame = self.source_surface = self._source_hit = None
+                painter.drawImage(bounds, surface)
+                self._paint_hit = (transform.inverted()[0], surface, bounds, regions, opacity)
                 self.presented = self.frame
-                if self.costume == "original" and not self.dock and self.idle_policy.activity != "quiet" and self.mix >= .95:
-                    name, index = self.frame[:2]
-                    ends = self.pack.tracks[name].ends
-                    progress = (ends[index-1] if index else 0) / ends[-1]
-                    if not self._live_frame and self.mix >= 1 and name == self.action:
-                        self.pupils.paint(painter, self.frame[2], target, self.width(), centres(name, progress))
-                    draw_expression(painter, self.width(), name, progress, self.mood.read(),
-                                    self.now_ms() - self.mood.changed, blush=not self._live_frame)
-            if body_transformed:
-                painter.restore()
+                if eyes:
+                    self.pupils.paint(painter, self.frame[2], target, self.width(), eyes)
+                if expression:
+                    draw_expression(painter, self.width(), *expression, blush=not self._live_frame)
         painter.end()
         if self.paint_samples is not None and self.presented and self.presented[0] == "quota":
             self.paint_samples.append(time.perf_counter_ns())
@@ -1005,26 +1092,37 @@ class Pet(QWidget):
     def point_fields(point):
         return point.x(), point.y()
 
+    @staticmethod
+    def alpha_at(surface, rect, point):
+        if surface.isNull() or rect.isEmpty() or not rect.contains(point):
+            return 0
+        px = int((point.x() - rect.x()) * surface.width() / rect.width())
+        py = int((point.y() - rect.y()) * surface.height() / rect.height())
+        return surface.pixelColor(px, py).alpha() if surface.valid(px, py) else 0
+
     def region_at(self, point):
-        frame = self.presented
-        if not frame:
+        point = QPointF(point)
+        if not self.presented or not self._paint_hit or not QRectF(self.rect()).contains(point):
             return None
-        if self.composite is not None:
-            surface = self.composite
-            rect = QRectF(self.rect())
-        else:
-            surface = frame[2]
-            rect = self.image_rect(frame)
-        if surface.isNull() or not rect.contains(point):
+        inverse, surface, bounds, regions, opacity = self._paint_hit
+        point = inverse.map(point)
+        if self.alpha_at(surface, bounds, point) * opacity < 36:
             return None
-        px = int((point.x() - rect.left()) * surface.width() / rect.width())
-        py = int((point.y() - rect.top()) * surface.height() / rect.height())
-        if not surface.valid(px, py) or surface.pixelColor(px, py).alpha() < 36:
-            return None
-        track, index = frame[:2]
-        ends = self.pack.tracks[track].ends
-        progress = (ends[index-1] if index else 0) / ends[-1]
-        return tap_region(point.x(), point.y(), self.width(), self.height(), track, progress)
+        candidates = []
+        for image, target, clip, geometry, weight in regions:
+            if weight and clip.contains(point):
+                alpha = self.alpha_at(image, target, point)
+                if alpha:
+                    candidates.append((alpha * weight, target, geometry))
+        candidates.sort(key=lambda candidate: candidate[0], reverse=True)
+        for _, target, (bbox, canvas, name, phase) in candidates:
+            x, y, w, h = bbox
+            x += (point.x() - target.x()) * w / target.width()
+            y += (point.y() - target.y()) * h / target.height()
+            region = tap_region(x, y, canvas, canvas, name, phase)
+            if region:
+                return region
+        return None
 
     def mousePressEvent(self, event):
         self.dismiss_reaction()
@@ -1199,6 +1297,25 @@ class Pet(QWidget):
         self.deleteLater()
 
 
+def start_interactive_instance(profile):
+    from instance_guard import Instance, LaunchResult
+
+    try:
+        instance = Instance(profile)
+        result = instance.start()
+    except OSError as exc:
+        journal.emit("instance_start_failed", kind=type(exc).__name__)
+        QMessageBox.warning(None, TITLE, "无法建立桌宠启动通道，请检查配置目录权限后再试。")
+        return None, 1
+    if result is LaunchResult.PRIMARY:
+        return instance, None
+    notified = result is LaunchResult.ACTIVATED
+    journal.emit("already_running", notified=notified)
+    if not notified:
+        QMessageBox.warning(None, TITLE, "已有桌宠在运行，但暂时无法唤醒。请从系统托盘打开，或关闭原实例后再试。")
+    return None, 0 if notified else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     bundled_pack = Path(sys.executable).parent / "assets" if getattr(sys, "frozen", False) else None
@@ -1226,14 +1343,12 @@ def main():
     if args.diagnostics:
         journal.path = args.diagnostics
         journal.start()
-    instance = None
+    app = instance = None
     if not (args.self_test_report or args.startup_report or args.playback_report):
-        from instance_guard import Instance
-        instance = Instance(Preferences(args.preferences).path)
-        if not instance.acquire():
-            notified = instance.notify()
-            journal.emit("already_running", notified=notified)
-            return 0
+        app = QApplication(sys.argv[:1])
+        instance, exit_code = start_interactive_instance(Preferences(args.preferences).path)
+        if exit_code is not None:
+            return exit_code
     sidecar = args.pose_map or args.pack / "pose-transitions.json"
     entries = PoseEntries(args.pack / "index.json", sidecar if args.pose_map or sidecar.is_file() else None)
     pack = MotionPack(args.pack)
@@ -1247,7 +1362,8 @@ def main():
                   "canvas": pack.size, "pose_map": sidecar.is_file()}
         args.self_test_report.write_text(json.dumps(report, indent=2), encoding="utf-8")
         return 0
-    app = QApplication(sys.argv[:1])
+    if app is None:
+        app = QApplication(sys.argv[:1])
     from star_card_style import tray_icon
     app.setApplicationName("Antigravity Pet")
     app.setApplicationVersion(VERSION)

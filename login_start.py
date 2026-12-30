@@ -1,10 +1,19 @@
 """Managed per-user login shortcut. Portable copies never change startup."""
 from pathlib import Path
 import os
+import re
 import subprocess
 import sys
 
 from PySide6.QtCore import QFileInfo, QStandardPaths
+
+try:
+    import winreg
+except ImportError:
+    winreg = None
+
+
+SETUP_UNINSTALL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\seemooner.AntigravityPet_is1"
 
 
 def managed_executable():
@@ -25,9 +34,31 @@ def points_to(link, exe):
 
 
 def is_setup_install(exe):
-    local = os.environ.get("LOCALAPPDATA")
-    return bool(local and exe == (Path(local)/"Programs/AntigravityPet/AntigravityPet.exe").resolve()
-                and (exe.parent/"unins000.exe").is_file())
+    if winreg is None or not exe.is_file():
+        return False
+    for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, SETUP_UNINSTALL_KEY, 0,
+                                winreg.KEY_QUERY_VALUE | view) as key:
+                location, _ = winreg.QueryValueEx(key, "InstallLocation")
+                command, _ = winreg.QueryValueEx(key, "UninstallString")
+            if not isinstance(location, str) or not isinstance(command, str):
+                continue
+            directory = Path(location)
+            command = command.strip()
+            if command.startswith('"') and command.endswith('"'):
+                command = command[1:-1]
+            uninstaller = Path(command)
+            if (directory.is_absolute() and uninstaller.is_absolute()
+                    and (directory / "AntigravityPet.exe").resolve() == exe
+                    and re.fullmatch(r"unins[0-9]{3}\.exe", uninstaller.name, re.IGNORECASE)
+                    and uninstaller.parent.resolve() == exe.parent
+                    and uninstaller.resolve() == exe.parent / uninstaller.name
+                    and uninstaller.is_file()):
+                return True
+        except (OSError, RuntimeError, ValueError):
+            continue
+    return False
 
 
 def startup_link(exe):

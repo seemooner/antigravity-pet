@@ -61,8 +61,15 @@ class MemoryBook:
                 self.error = "记录读取失败，已暂停记录。请先备份，再清空本页数据。"
 
     def save(self, data):
-        if self.read_failed and data != empty():
+        if self.read_failed:
             return False
+        return self._write(data)
+
+    def clear(self):
+        """Replace the record after the caller explicitly confirms a reset."""
+        return self._write(empty())
+
+    def _write(self, data):
         validate(data)
         if self.path:
             out = QSaveFile(str(self.path))

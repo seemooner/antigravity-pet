@@ -84,6 +84,24 @@ class Preferences:
         return True
 
     def select_group(self, group):
-        if group and group != self.options.quota_group:
-            return self.save(replace(self.options, quota_group=group))
+        if not group or group == self.options.quota_group:
+            return True
+        key = "quota/group"
+        store = QSettings(str(self.path), QSettings.IniFormat)
+        store.sync()
+        if store.status() != QSettings.NoError:
+            return False
+        previous = store.value(key)
+        existed = store.contains(key)
+        store.setValue(key, group)
+        store.sync()
+        if store.status() != QSettings.NoError:
+            # QSettings shares pending updates by file even across instances.
+            if existed:
+                store.setValue(key, previous)
+            else:
+                store.remove(key)
+            store.sync()
+            return False
+        self.options = replace(self.options, quota_group=group)
         return True

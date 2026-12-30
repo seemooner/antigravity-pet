@@ -33,7 +33,12 @@ with tempfile.TemporaryDirectory(dir=out) as tmp:
     shutil.copytree(root/"out/v19-poses",assets/"v19-poses")
     collect_runtime_notices.main(app/"notices")
     shutil.copyfile("packaging/ORIGINAL-LICENSE.txt",app/"notices/ORIGINAL-LICENSE.txt")
-    (app/"build.json").write_text(json.dumps(build_manifest.snapshot(assets,VERSION),indent=2,sort_keys=True),encoding="utf8")
+    (app/"build.json").write_text(json.dumps(build_manifest.snapshot(assets,VERSION,"wardrobe-v1"),indent=2,sort_keys=True),encoding="utf8")
     run(app/"AntigravityPet.exe","--self-test-report",out/"self.json")
-    if json.loads((out/"self.json").read_text())["status"]!="ok":raise RuntimeError("Self test failed")
+    report=json.loads((out/"self.json").read_text())
+    profile=build_manifest.profile_for(VERSION,"wardrobe-v1")
+    expected=dict(version=VERSION,status="ok",tracks=profile["tracks"],frames=profile["frames"],
+                  canvas=build_manifest.ASSET_SPEC["canvas"],pose_map=True)
+    if any(report.get(key)!=value for key,value in expected.items()):
+        raise RuntimeError("Unexpected motion pack in release self-test")
     run(args.iscc,"/Q","/DRelease="+VERSION,"/DPayload="+str(app),"/O"+str(out),"installer/AntigravityPet.iss")

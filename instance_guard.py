@@ -1,9 +1,20 @@
 """One interactive window per canonical preferences file."""
+from enum import Enum, auto
 import hashlib
 import os
 from pathlib import Path
-from PySide6.QtCore import QLockFile, QTimer
+from PySide6.QtCore import QElapsedTimer, QLockFile, QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
+
+class LaunchResult(Enum):
+    PRIMARY = auto()
+    ACTIVATED = auto()
+    UNREACHABLE = auto()
+
+
+_READY, _WAKE, _ACTIVATED = b"\x01", b"\x02", b"\x03"
+_ACTIVATION_TIMEOUT_MS = 1200
 
 
 class Instance:
@@ -26,21 +37,53 @@ class Instance:
             raise OSError("Cannot create the desktop pet activation channel")
         return True
 
+    def start(self):
+        if self.acquire():
+            return LaunchResult.PRIMARY
+        return LaunchResult.ACTIVATED if self.notify() else LaunchResult.UNREACHABLE
+
     def notify(self):
         socket = QLocalSocket()
+        timer = QElapsedTimer()
+        timer.start()
         socket.connectToServer(self.name)
-        if socket.waitForConnected(1200):
+        try:
+            if not socket.waitForConnected(_ACTIVATION_TIMEOUT_MS):
+                return False
+            if self.receive(socket, timer) != _READY or socket.write(_WAKE) != 1:
+                return False
+            socket.flush()
+            return self.receive(socket, timer) == _ACTIVATED
+        finally:
             socket.disconnectFromServer()
-            return True
-        return False
+
+    @staticmethod
+    def receive(socket, timer):
+        remaining = max(0, _ACTIVATION_TIMEOUT_MS - timer.elapsed())
+        if socket.bytesAvailable() or socket.waitForReadyRead(remaining):
+            return bytes(socket.read(1))
+        return b""
 
     def attach(self, callback):
+        def activate(peer):
+            try:
+                if bytes(peer.read(1)) == _WAKE:
+                    callback()
+                    peer.write(_ACTIVATED)
+            finally:
+                peer.disconnectFromServer()
+
         def drain():
             while self.server.hasPendingConnections():
                 peer = self.server.nextPendingConnection()
-                peer.close()
-                peer.deleteLater()
-                callback()
+                if peer.state() == QLocalSocket.UnconnectedState:
+                    peer.deleteLater()
+                    continue
+                peer.disconnected.connect(peer.deleteLater)
+                peer.readyRead.connect(lambda peer=peer: activate(peer))
+                # Wait for a live client to answer before showing the window.
+                peer.write(_READY)
+                QTimer.singleShot(_ACTIVATION_TIMEOUT_MS, peer, peer.disconnectFromServer)
         self.server.newConnection.connect(drain)
         QTimer.singleShot(0, drain)
 

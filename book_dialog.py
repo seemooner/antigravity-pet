@@ -1,6 +1,6 @@
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel,
                                QPushButton, QLineEdit, QMessageBox, QListWidget)
-from memory_book import FLAGS, KINDS, LIKES, empty
+from memory_book import FLAGS, KINDS, LIKES
 from star_card_style import PALETTES, StyledCheckBox, StyledComboBox, card_style
 
 
@@ -70,6 +70,9 @@ class BookDialog(QDialog):
         for label, callback in (("清空本页", self.clear_book), ("取消", self.reject), ("保存", self.commit)):
             button = QPushButton(label)
             button.setAutoDefault(False)
+            if callback == self.commit and self.book.read_failed:
+                button.setEnabled(False)
+                button.setToolTip(self.book.error)
             button.clicked.connect(callback)
             actions.addWidget(button)
         box.addLayout(actions)
@@ -86,7 +89,7 @@ class BookDialog(QDialog):
     def clear_book(self):
         if QMessageBox.question(self, "清空本页", "清空偏好、心情和日记并关闭本页开关？此操作无法恢复。",
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
-            if self.book.save(empty()):
+            if self.book.clear():
                 self.pet.controls.care.configure()
                 self.pet.dismiss_reaction()
                 self.accept()

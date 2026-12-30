@@ -1,13 +1,13 @@
 <p align="center"><img src="branding/antigravity.svg" width="104" alt="Antigravity Pet"></p>
 <h1 align="center">Antigravity Pet</h1>
-<p align="center">Windows 桌面伙伴 · 2.0.1 · x64</p>
+<p align="center">Windows 桌面伙伴 · 2.0.2 · x64</p>
 
 把猫娘拖到屏幕边缘，她会贴边停靠。右键打开星穹衣橱，可以在虹彩气球、黑钻 Carbon、紫电工坊、星穹礼服和晴空汽水之间切换。动画、换装和专注计时可离线使用。额度统计依赖本机 AG CLI，聊天需要单独配置服务。
 
 ## 安装与回退
 
 1. 先从托盘退出旧版。若曾手工设置旧版登录启动，请先停用它，避免两个入口同时启动。
-2. 运行本地构建的 `AntigravityPet-2.0.1-Setup-x64.exe`，按需选择桌面快捷方式和登录启动。安装器仅面向当前 Windows 用户，未做数字签名。
+2. 运行本地构建的 `AntigravityPet-2.0.2-Setup-x64.exe`（2.0.2 安装器仍在独立验证中，暂未发布），按需选择桌面快捷方式和登录启动。安装器仅面向当前 Windows 用户，未做数字签名。
 3. 在开始菜单中打开 **Antigravity Pet**。也可以在应用设置中更改登录启动选项。
 
 程序位于 `%LOCALAPPDATA%\Programs\AntigravityPet`。卸载前请退出托盘程序，再从 Windows「已安装的应用」中卸载。卸载会保留 `%LOCALAPPDATA%\AntigravityPet` 中的用户设置和历史。若曾保留旧版，可在退出新版本后从原目录启动旧版。
@@ -22,16 +22,16 @@
 | `out/v19-polish` | 四套扩展造型的动作包 |
 | `out/v19-poses` | 关节姿态图层 |
 
-使用 Windows x64、Python 3.12 和 Inno Setup 6。在仓库根目录执行以下 PowerShell 命令。已有虚拟环境可跳过第一行。
+使用 Windows x64、Python 3.13 和 Inno Setup 6。在仓库根目录执行以下 PowerShell 命令。已有虚拟环境可跳过第一行。
 
 ```powershell
-py -3.12 -m venv .venv
+py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements-window.txt -r requirements-media.txt PyInstaller==6.22.3
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 .\.venv\Scripts\python.exe tools/build_release.py --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 ```
 
-安装包和自检报告写入 `out/release-2.0.1`。修改 [图标源文件](branding/antigravity.svg) 后运行 `.\.venv\Scripts\python.exe tools/build_icon.py` 更新多尺寸 ICO。此前的候选版构建脚本仅作历史记录。
+安装包和自检报告写入 `out/release-2.0.2`（2.0.2 安装包暂未完成验收发布）。修改 [图标源文件](branding/antigravity.svg) 后运行 `.\.venv\Scripts\python.exe tools/build_icon.py` 更新多尺寸 ICO。此前的候选版构建脚本仅作历史记录。
 
 ## 署名与使用范围
 

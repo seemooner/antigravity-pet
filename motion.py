@@ -2,6 +2,7 @@
 from bisect import bisect_right
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import accumulate
 import json
@@ -34,9 +35,11 @@ class MotionPack:
     def __init__(self, folder):
         folder = Path(folder)
         index = json.loads((folder / "index.json").read_text("utf8"))
-        if index["schema"] != 1 or index["size"] not in (256, 320, 384, 480):
+        if (not isinstance(index, dict) or not isinstance(index.get("tracks"), dict)
+                or index["schema"] != 1 or index["size"] not in (256, 320, 384, 480)):
             raise ValueError("Unsupported motion pack")
         self.size = index["size"]
+        self.live_tracks = tuple(index.get("live_tracks") or ())
         self._reader = local()
         self.path = folder / "frames.bin"
         self.tracks = {}
@@ -52,6 +55,19 @@ class MotionPack:
                     raise ValueError(f"Invalid index: {name}")
             self.tracks[name] = Track(frames, tuple(accumulate(row[-1] for row in frames)),
                                       data["scale"], tuple(data["offset"]))
+
+    @contextmanager
+    def batch_reader(self):
+        """Share a cursor only for synchronous reads on the calling thread."""
+        if getattr(self._reader, "stream", None) is not None:
+            yield
+            return
+        with self.path.open("rb") as stream:
+            self._reader.stream = stream
+            try:
+                yield
+            finally:
+                del self._reader.stream
 
     def decode(self, name, index):
         frames = self.tracks[name].frames

@@ -3,7 +3,7 @@ from collections import OrderedDict
 from functools import lru_cache
 from math import sin
 from PySide6.QtCore import QPointF as V, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QTransform
 from pupil_follow import Pupils, centres
 from tools.rig_v19_r5 import poly
 
@@ -191,19 +191,20 @@ def build_classic_parts(pack):
     part_rects = []
     for points in _CLASSIC_SHAPES:
         path = poly(points)
-        part = QImage(320, 320, fmt)
-        part.fill(0)
-        q = QPainter(part)
-        q.setClipPath(path)
-        q.drawImage(0, 0, im)
-        q.end()
+        part, rect = _crop_clipped(im, path, _padded_rect(path))
         parts.append(part)
-        part_rects.append(_padded_rect(path))
+        part_rects.append(rect)
         p = QPainter(body)
         p.setCompositionMode(QPainter.CompositionMode_Clear)
         p.fillPath(path, Qt.black)
         p.end()
-    return body, parts, closed_eyes, tuple(part_rects)
+    return body, parts, closed_eyes.copy(148, 79, 63, 35), tuple(part_rects)
+
+
+def _draw_cached_part(painter, target, image):
+    # Older callers supply full-canvas layers with source coordinates in canvas space.
+    source = target if image.width() == 320 else QRectF(image.rect())
+    painter.drawImage(target, image, source)
 
 
 def classic_frame(pack, life, parts_cache=None) -> QImage:
@@ -224,7 +225,7 @@ def classic_frame(pack, life, parts_cache=None) -> QImage:
                 neck(p, life, 179, 124)
             pivot(p, x, y, (life.ears[j].x*.58 if j < 2 else life.tail.x*.65))
             rf = QRectF(part_rects[j])
-            p.drawImage(rf, parts[j], rf)
+            _draw_cached_part(p, rf, parts[j])
             p.restore()
         torso(p, body, life, 179, 124, True)
         p.save()
@@ -237,7 +238,7 @@ def classic_frame(pack, life, parts_cache=None) -> QImage:
             lids.addEllipse(QRectF(150, 81, 59, 31))
             p.setClipPath(lids)
             lid_rect = QRectF(148, 79, 63, 35)
-            p.drawImage(lid_rect, closed_eyes, lid_rect)
+            _draw_cached_part(p, lid_rect, closed_eyes)
             p.restore()
         else:
             pupils.paint(p, body, QRectF(0, 0, 320, 320), 320, centres("idle", 0))
@@ -248,20 +249,41 @@ def classic_frame(pack, life, parts_cache=None) -> QImage:
             effort = life.reach.x*(9+5*sin(9*(life.clock-life.grab_time)+j*2))
             pivot(p, x, y, life.sleeve.x*.38+effort*(1-2*j), 0, -.6*life.breath)
             rf = QRectF(part_rects[3+j])
-            p.drawImage(rf, parts[3+j], rf)
+            _draw_cached_part(p, rf, parts[3+j])
             p.restore()
     finally:
         p.end()
     return out
 
 
-def apply_body_transform(painter, width, life):
-    s = width / 320.0
-    pivot(
-        painter,
-        160.0 * s,
-        150.0 * s,
-        0.72 * life.spine.x + life.swing.x * 0.66,
-        1.45 * life.spine.x * s,
-        (life.bounce.x - life.breath * 1.25) * s,
-    )
+def body_transform(width, life):
+    scale = width / 320.0
+    angle = round(.72 * life.spine.x + .66 * life.swing.x, 1)
+    dx = round(1.45 * life.spine.x * scale * 8) / 8
+    dy = round((life.bounce.x - 1.25 * life.breath) * scale * 8) / 8
+    transform = QTransform()
+    pivot(transform, 160 * scale, 150 * scale, angle, dx, dy)
+    return transform
+
+
+def live_pose_key(life, *, phase=None, track="idle"):
+    """Sample the inputs in visible units instead of invalidating on the life clock."""
+    rigged = phase is not None
+    relieved = life.mood == "relieved" and life.mood_left > 1.23
+    live_blink = not rigged or track == "idle"
+    lids_closed = relieved or (live_blink and life.blink > (.5 if rigged else .42))
+    gaze = () if (lids_closed or track == "tail_glance") else life.gaze
+    values = (life.head.x, life.nod.x, life.tail.x, life.sleeve.x, life.breath,
+              *(ear.x for ear in life.ears), *(lock.x for lock in life.hair))
+    # Only an extended arm uses elapsed time between otherwise identical poses.
+    reach = life.reach.x
+    strength, base, step = (16, 38, 2.3) if rigged else (5, 9, 2)
+    effort = tuple(round(reach * (base + strength * sin(9 * (life.clock - life.grab_time) + j * step)), 1)
+                   for j in range(2))
+    shared = (tuple(round(value, 1) for value in values), tuple(round(v, 2) for v in gaze),
+              lids_closed, round(life.smile * 24) if life.smile >= .02 else 0, effort)
+    if not rigged:
+        return shared
+    return (shared, track, round(phase, 3), round(life.spine.x, 1), round(life.hem.x, 1),
+            round(reach, 3), life.held, relieved, life.mood == "startled",
+            round(life.release_mix, 3), round(life.blink, 3) if life.interrupted and track != "idle" else None)
