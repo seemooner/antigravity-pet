@@ -12,6 +12,8 @@
 
 程序位于 `%LOCALAPPDATA%\Programs\AntigravityPet`。卸载前请退出托盘程序，再从 Windows「已安装的应用」中卸载。卸载会保留 `%LOCALAPPDATA%\AntigravityPet` 中的用户设置和历史。若曾保留旧版，可在退出新版本后从原目录启动旧版。
 
+若从 2.0.1（Python 3.12）覆盖升级至 2.0.2（Python 3.13），安装器不会自动删除旧运行库；可在退出托盘程序后按需执行 `powershell -File packaging/CleanupLegacyRuntime.ps1` 先预览，确认后再加 `-Apply` 仅清理经哈希校验的 6 个 2.0.1 旧运行库文件。
+
 ## 开发与验证
 
 本仓库不包含完整角色资源、安装包、用户配置或密钥。新建 Orca 工作树时，从有权使用的本机开发副本复制以下三个资源目录，保持相对路径。请勿清空整个 `out`。

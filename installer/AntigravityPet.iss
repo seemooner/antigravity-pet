@@ -33,7 +33,7 @@ Source: "{#Payload}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs cr
 [Icons]
 Name: "{userprograms}\Antigravity Pet"; Filename: "{app}\AntigravityPet.exe"; WorkingDir: "{app}"
 Name: "{userdesktop}\Antigravity Pet"; Filename: "{app}\AntigravityPet.exe"; WorkingDir: "{app}"; Tasks: desktopicon
-Name: "{userstartup}\Antigravity Pet"; Filename: "{app}\AntigravityPet.exe"; WorkingDir: "{app}"; Tasks: startup
+Name: "{userstartup}\Antigravity Pet"; Filename: "{app}\AntigravityPet.exe"; WorkingDir: "{app}"; Tasks: startup; Flags: uninsneveruninstall
 [Run]
 Filename: "{app}\AntigravityPet.exe"; Description: "Launch Antigravity Pet"; Flags: nowait postinstall skipifsilent
 [Code]
