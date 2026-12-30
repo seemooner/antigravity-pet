@@ -4,7 +4,8 @@ $verify = Join-Path $repo 'packaging/Verify.ps1'
 $install = Join-Path $repo 'packaging/Install.ps1'
 $manage = Join-Path $repo 'packaging/Manage.ps1'
 $spec = Get-Content "$repo/packaging/asset-layouts.json" -Raw | ConvertFrom-Json
-$testRoot = Join-Path $repo ('out/phase1-fixtures-' + [guid]::NewGuid().ToString('N'))
+$fixtureParent = if ($env:PET_VERIFY_ROOT) { $env:PET_VERIFY_ROOT } else { Join-Path $repo 'out' }
+$testRoot = Join-Path $fixtureParent ('phase1-fixtures-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $testRoot
 $installRoot = Join-Path $testRoot 'versions'
 
