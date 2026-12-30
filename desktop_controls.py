@@ -655,6 +655,8 @@ class DesktopControls:
         if not pet.isVisible() and not self.fullscreen_controller.yielded:
             return
         full = bool(self._fullscreen_probe(int(pet.winId())))
+        if full and not self.fullscreen_controller.yielded:
+            pet.remember_position()
         action = self.fullscreen_controller.update(full, busy_dragging=pet.gesture is not None)
         if action == "hide":
             pet.finish_gesture()
@@ -696,6 +698,7 @@ class DesktopControls:
         self.pet.move(screen.availableGeometry().center() -
                       QPoint(self.pet.width() // 2, self.pet.height() // 2))
         self.reveal()
+        self.pet.remember_position()
         self.pet.note("desktop_find", screen=screen.name())
 
     def open_book(self):

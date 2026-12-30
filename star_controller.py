@@ -37,6 +37,8 @@ class StarController(QObject):
         self.pending.setSingleShot(True)
         self.pending.timeout.connect(self.place)
         self.screen = None
+        if QGuiApplication.instance() is not None:
+            QGuiApplication.instance().screenAdded.connect(self.place)
         self.token.result.ready.connect(self.sync)
         if self.quota.client:
             self.quota.client.changed.connect(self.sync)
@@ -205,10 +207,14 @@ class StarController(QObject):
                 if distance>=QApplication.startDragDistance():
                     obj.setDown(False)
                     p=self.pet
-                    area=(QGuiApplication.screenAt(pos) or p.screen()).availableGeometry()
-                    p.clear_dock()
+                    target=QGuiApplication.screenAt(pos) or p.screen() or QGuiApplication.primaryScreen()
+                    if target is None:
+                        return True
+                    area=target.availableGeometry()
+                    p.clear_dock(remember=False)
                     p.move(max(area.left(),min(area.right()-p.width()+1,pos.x()-p.width()//2)),
                            max(area.top(),min(area.bottom()-p.height()+1,pos.y()-p.height()//2)))
+                    p.remember_position()
                     p.update()
                     self.place()
                     return True
@@ -231,7 +237,17 @@ class StarController(QObject):
             for win in self.windows.values():
                 win.hide()
             return
-        screen=p.dock_screen or QGuiApplication.screenAt(p.frameGeometry().center()) or p.screen()
+        screen=p.dock_screen or QGuiApplication.screenAt(p.frameGeometry().center()) or p.screen() or QGuiApplication.primaryScreen()
+        if screen is None:
+            if self.screen:
+                try:
+                    self.screen.availableGeometryChanged.disconnect(self.place)
+                except RuntimeError:
+                    pass
+                self.screen=None
+            for win in self.windows.values():
+                win.hide()
+            return
         if screen!=self.screen:
             if self.screen:
                 try:
@@ -276,6 +292,11 @@ class StarController(QObject):
     def close(self):
         self.pending.stop()
         self.periodic.stop()
+        if QGuiApplication.instance() is not None:
+            try:
+                QGuiApplication.instance().screenAdded.disconnect(self.place)
+            except (RuntimeError, TypeError):
+                pass
         if self.screen:
             try:
                 self.screen.availableGeometryChanged.disconnect(self.place)

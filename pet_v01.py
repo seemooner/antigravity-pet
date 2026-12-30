@@ -16,6 +16,7 @@ from companion_personal import Personalization, ReactionBubble, reaction
 from diagnostics import TITLE, VERSION, journal
 from desktop_controls import DesktopControls
 from dock_playback import DockPlayback, SIDES, SLIDE_MS, supports_docking
+import placement
 from drag_position import clamp_origin, physical_point, shared_sides
 from edge_dock import DockPhase, EdgeDockPolicy, PlaybackIntent
 from frame_clock import next_delay
@@ -52,7 +53,7 @@ INTERACTIONS = {
 
 class Pet(QWidget):
     def __init__(self, pack, trace=None, entries=None, *, live_quota=False, history_path=None,
-                 preferences=None, companion_path=None):
+                 preferences=None, companion_path=None, persist_position=True):
         super().__init__(None, Qt.FramelessWindowHint | Qt.Window | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle(TITLE)
@@ -103,8 +104,17 @@ class Pet(QWidget):
             self.quota_client.changed.connect(self.note_quota_state)
             if not preferences or preferences.options.refresh_minutes:
                 QTimer.singleShot(0, self, self.quota_client.refresh)
-        if self.dock_sides:
-            QApplication.instance().screenRemoved.connect(self.remove_screen)
+        self.persist_position = persist_position and preferences is not None
+        self.stable_position = None
+        self.watched_screens = set()
+        self.topology_timer = QTimer(self)
+        self.topology_timer.setSingleShot(True)
+        self.topology_timer.timeout.connect(self.reconcile_screens)
+        app = QApplication.instance()
+        app.screenRemoved.connect(self.remove_screen)
+        app.screenAdded.connect(self.watch_screen)
+        for screen in app.screens():
+            self.watch_screen(screen, initial=True)
         self.frame = None
         self.presented = None
         self.composite = None
@@ -331,14 +341,21 @@ class Pet(QWidget):
             x = area.left() if self.dock.side == "left" else area.right() - size + 1
             y = max(area.top(), min(self.y(), area.bottom() - size + 1))
             self.move(x, y)
-            if self._quota_ui and self._quota_ui.badge.isVisible():
+            if self.dock.side in self.dock_edges(self.dock_screen):
+                self.clear_dock(remember=False)
+                self.sync_surfaces()
+            elif self._quota_ui and self._quota_ui.badge.isVisible():
                 self._quota_ui.anchor()
+            self.remember_position()
         else:
             screen = self.screen() or QApplication.primaryScreen()
+            if not screen:
+                return
             area = screen.availableGeometry()
             x = max(area.left(), min(old_center.x() - size // 2, area.right() - size + 1))
             y = max(area.top(), min(old_center.y() - size // 2, area.bottom() - size + 1))
             self.move(x, y)
+            self.remember_position()
         if self._quota_ui and self._quota_ui.detail.isVisible():
             self._quota_ui.position_detail()
         self.update()
@@ -467,6 +484,8 @@ class Pet(QWidget):
             self.drop_target = None
             if screen in QApplication.screens():
                 self.start_dock(side, screen)
+            if not self.dock:
+                self.remember_position()
         dock_frame = self.update_dock() if self.dock else None
         if dock_frame and dock_frame.phase != self.dock_phase:
             self.dock_phase = dock_frame.phase
@@ -896,6 +915,9 @@ class Pet(QWidget):
             return action_id
 
     def start_dock(self, side, screen=None):
+        screen = screen or self.placement_screen()
+        if screen not in QApplication.screens() or side in self.dock_edges(screen):
+            return
         self.interrupt_ambient()
         if (side not in self.dock_sides or self.dock or self.gesture is not None
                 or self.machine.update().action != Action.IDLE):
@@ -905,7 +927,6 @@ class Pet(QWidget):
         if self.life.held:
             self.life.drop()
         self._drag_vx = 0.0
-        screen = screen or self.screen()
         area = screen.availableGeometry()
         x = area.left() if side == "left" else area.right() - self.width() + 1
         y = max(area.top(), min(self.y(), area.bottom() - self.height() + 1))
@@ -914,11 +935,10 @@ class Pet(QWidget):
         self.sync_focus()
         if hasattr(self, 'stars'):
             self.stars.pending.start(0)
-        screen.geometryChanged.connect(self.dock_geometry_changed)
-        screen.availableGeometryChanged.connect(self.dock_geometry_changed)
         self.edge_policy.dock(side)
         self.wake()
         self.move(x, y)
+        self.remember_position()
 
     def update_dock(self):
         now = self.now_ms()
@@ -960,15 +980,9 @@ class Pet(QWidget):
             if request and self.play_dock_peek(request, self.now_ms()):
                 self.record_companion("peek")
 
-    def dock_geometry_changed(self, *_):
-        self.edge_policy.geometry_changed()
-        self.clear_dock()
-
-    def clear_dock(self):
+    def clear_dock(self, *, remember=True):
         if self.dock:
             self.edge_policy.cancel()
-            self.dock_screen.geometryChanged.disconnect(self.dock_geometry_changed)
-            self.dock_screen.availableGeometryChanged.disconnect(self.dock_geometry_changed)
             self.quota_ui.hide()
             self.dock = self.dock_screen = self.dock_phase = None
             self.sync_focus()
@@ -977,12 +991,106 @@ class Pet(QWidget):
                 self.stars.pending.start(0)
             self.wake()
             self.slide = 0.0
+            if remember:
+                self.remember_position()
+
+    def dock_edges(self, screen):
+        pos = placement.clamp(self.pos(), screen.availableGeometry(), self.size())
+        return self.shared_edges(screen, pos + QPoint(self.width()//2, self.height()//2))
+
+    def placement_screen(self):
+        screens = QApplication.screens()
+        if not screens:
+            return None
+        if self.dock_screen in screens:
+            return self.dock_screen
+        return placement.best_screen(self.geometry(), screens) or QApplication.primaryScreen()
+
+    def remember_position(self):
+        if (not self.persist_position or self.closing or self.gesture is not None or self.drop_target
+                or not self.isVisible() or self.controls.fullscreen_controller.yielded
+                or self.controls.fullscreen_controller.user_hidden):
+            return
+        screen = self.placement_screen()
+        if screen:
+            self.stable_position = placement.capture(screen, self.pos(), self.size(),
+                                                     self.dock.side if self.dock else "")
+            self.preferences.save_placement(self.stable_position)
+
+    def start_desktop(self):
+        hidden = bool(self.persist_position and self.preferences.options.start_hidden and self.controls.tray)
+        self.controls.fullscreen_controller.set_user_hidden(hidden)
+        saved = self.preferences.placement if self.persist_position else None
+        screen = saved.resolve(QApplication.screens()) if saved else None
+        if screen:
+            self.move(placement.origin(screen.availableGeometry(), self.size(), saved.rx, saved.ry))
+            self.stable_position = saved
+        elif QApplication.primaryScreen():
+            self.move(placement.origin(QApplication.primaryScreen().availableGeometry(), self.size()))
+        if hidden:
+            self.timer.stop()
+            return
+        self.show()
+        if (screen and saved.dock_side in self.dock_sides
+                and saved.dock_side not in self.dock_edges(screen)):
+            self.start_dock(saved.dock_side, screen)
+        self.remember_position()
+
+    def watch_screen(self, screen, initial=False):
+        if screen not in self.watched_screens:
+            self.watched_screens.add(screen)
+            screen.availableGeometryChanged.connect(self.queue_topology)
+            screen.geometryChanged.connect(self.queue_topology)
+        if not initial:
+            self.queue_topology()
+
+    def unwatch_screen(self, screen):
+        if screen in self.watched_screens:
+            self.watched_screens.remove(screen)
+            screen.availableGeometryChanged.disconnect(self.queue_topology)
+            screen.geometryChanged.disconnect(self.queue_topology)
+
+    def queue_topology(self, *_):
+        self.topology_timer.start(0)
 
     def remove_screen(self, screen):
+        self.unwatch_screen(screen)
         if screen == self.dock_screen:
-            self.clear_dock()
+            self.clear_dock(remember=False)
         if screen == self.drag_screen:
             self.drag_screen = None
+        if self.drop_target and screen == self.drop_target[1]:
+            self.drop_target = None
+        self.queue_topology()
+
+    def sync_surfaces(self):
+        if hasattr(self, "stars"):
+            self.stars.place()
+        if self.controls:
+            self.controls.focus_session.sync()
+
+    def reconcile_screens(self):
+        screens = QApplication.screens()
+        if self.closing or not screens:
+            return  # screenAdded will retry.
+        if self.dock and self.dock_screen not in screens:
+            self.clear_dock(remember=False)
+        screen = self.dock_screen or placement.best_screen(self.geometry(), screens)
+        if screen:
+            area = screen.availableGeometry()
+            pos = placement.clamp(self.pos(), area, self.size())
+            if self.dock:
+                if self.dock.side in self.dock_edges(screen):
+                    self.clear_dock(remember=False)
+                else:
+                    pos.setX(area.left() if self.dock.side == "left" else
+                             max(area.left(), area.right()-self.width()+1))
+        else:
+            screen = QApplication.primaryScreen() or screens[0]
+            pos = placement.origin(screen.availableGeometry(), self.size())
+        self.move(pos)
+        self.sync_surfaces()
+        self.remember_position()
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key_Space:
@@ -1166,6 +1274,8 @@ class Pet(QWidget):
     def move_toward(self, cursor):
         self.leave_dock_for_drag()
         screen = QApplication.screenAt(cursor) or self.drag_screen or self.screen()
+        if not screen:
+            return
         area = screen.availableGeometry()
         target = self.origin + cursor - self.grab_point
         shared = self.shared_edges(screen, cursor)
@@ -1237,13 +1347,14 @@ class Pet(QWidget):
         action = self.machine.update().action
         if self.dock_sides and action in (Action.LIFT, Action.HOVER) and self.drag_screen and cursor:
             area = self.drag_screen.availableGeometry()
-            shared = self.shared_edges(self.drag_screen, cursor)
+            shared = self.dock_edges(self.drag_screen)
             for side, edge in (("left", area.left()), ("right", area.right())):
                 if side in self.dock_sides and abs(cursor.x() - edge) <= DOCK_TRIGGER_PX and side not in shared:
                     self.drop_target = side, self.drag_screen
                     break
         if self.machine.release(gesture, docking=bool(self.drop_target and hasattr(self,'stars'))):
             self.gesture = None
+            self.remember_position()
             self.wake()
             self.hold_armed_pose = False
             self.note("release", x=self.x(), y=self.y(), gesture=gesture)
@@ -1279,7 +1390,10 @@ class Pet(QWidget):
         return super().event(event)
 
     def closeEvent(self, event):
+        self.remember_position()
         self.closing = True
+        if self.stable_position and self.persist_position:
+            self.preferences.save_placement(self.stable_position)
         if self.controls:
             self.controls.focus_session.close()
         if hasattr(self, "stars"):
@@ -1288,11 +1402,12 @@ class Pet(QWidget):
         self.timer.stop()
         self.costume_timer.stop()
         self.clear_dock()
-        if self.dock_sides and QApplication.instance() is not None:
-            try:
-                QApplication.instance().screenRemoved.disconnect(self.remove_screen)
-            except (RuntimeError, TypeError):
-                pass
+        self.topology_timer.stop()
+        app = QApplication.instance()
+        app.screenRemoved.disconnect(self.remove_screen)
+        app.screenAdded.disconnect(self.watch_screen)
+        for screen in tuple(self.watched_screens):
+            self.unwatch_screen(screen)
         if self._quota_ui is not None:
             panel, self._quota_ui = self._quota_ui, None
             for widget in (panel.badge, panel.detail):
@@ -1385,7 +1500,9 @@ def main():
     app.commitDataRequest.connect(lambda manager: journal.emit("session_end_request"))
     app.aboutToQuit.connect(lambda: journal.emit("about_to_quit"))
     widget = Pet(pack, args.trace, entries, live_quota=not (args.demo_quota or args.playback_report),
-                 history_path=args.quota_history, preferences=Preferences(args.preferences))
+                 history_path=args.quota_history, preferences=Preferences(args.preferences),
+                 persist_position=not (args.startup_report or args.playback_report
+                                       or args.wardrobe_report or args.wardrobe_trial))
     if args.wardrobe_trial:
         from wardrobe_trial import run
         return run(widget, args.wardrobe_trial, seconds=args.trial_seconds)
@@ -1408,11 +1525,7 @@ def main():
         widget.setAttribute(Qt.WA_ShowWithoutActivating)
         widget.setWindowFlag(Qt.WindowDoesNotAcceptFocus)
     app.setQuitOnLastWindowClosed(widget.controls.tray is None)
-    widget.move(app.primaryScreen().availableGeometry().center() - QPoint(widget.width() // 2, widget.height() // 2))
-    if not args.startup_report and widget.controls.preferences.options.start_hidden and widget.controls.tray:
-        widget.timer.stop()
-    else:
-        widget.show()
+    widget.start_desktop()
     if instance:
         def activate():
             widget.controls.find_pet()

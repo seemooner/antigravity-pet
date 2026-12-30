@@ -119,6 +119,11 @@ class DailyBaselinePetTests(unittest.TestCase):
 
                 # Docked left: x stays pinned to area.left() and badge offset scales.
                 pet.set_pet_size(256)
+                # Size assertions use a single monitor regardless of the host.
+                from unittest.mock import patch
+                topology = patch.object(QApplication, "screens", return_value=[screen])
+                topology.start()
+                self.addCleanup(topology.stop)
                 pet.start_dock("left", screen)
                 pet.quota_ui.anchor()
                 self.assertEqual(pet.x(), area.left())

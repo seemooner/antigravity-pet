@@ -1,5 +1,8 @@
 """Settings for the independent desktop-pet profile."""
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
+import json
+
+from placement import Placement
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QStandardPaths
@@ -59,6 +62,30 @@ class Preferences:
             follow_cursor=self.bool_value("character/follow_cursor", True),
             fullscreen_yield=self.bool_value("desktop/fullscreen_yield", True),
         )
+
+        try:
+            self.placement = Placement(**json.loads(self.store.value("placement/state", "")))
+        except (ValueError, TypeError, RecursionError):
+            self.placement = None
+
+    def save_placement(self, value):
+        if value == self.placement:
+            return True
+        # A fresh handle avoids carrying a sticky AccessError into the next attempt.
+        store = QSettings(str(self.path), QSettings.IniFormat)
+        key = "placement/state"
+        existed, previous = store.contains(key), store.value(key)
+        store.setValue(key, json.dumps(asdict(value), ensure_ascii=False))
+        store.sync()
+        if store.status() != QSettings.NoError:
+            if existed:
+                store.setValue(key, previous)
+            else:
+                store.remove(key)
+            store.sync()
+            return False
+        self.placement = value
+        return True
 
     def bool_value(self, key, default):
         value = self.store.value(key, default)
