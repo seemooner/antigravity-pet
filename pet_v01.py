@@ -930,6 +930,8 @@ class Pet(QWidget):
         area = screen.availableGeometry()
         x = area.left() if side == "left" else area.right() - self.width() + 1
         y = max(area.top(), min(self.y(), area.bottom() - self.height() + 1))
+        if self.controls:
+            self.controls.cancel_restore()
         self.dock = DockPlayback(side, self.now_ms())
         self.dock_screen = screen
         self.sync_focus()
@@ -1009,7 +1011,7 @@ class Pet(QWidget):
     def remember_position(self):
         if (not self.persist_position or self.closing or self.gesture is not None or self.drop_target
                 or not self.isVisible() or self.controls.fullscreen_controller.yielded
-                or self.controls.fullscreen_controller.user_hidden):
+                or self.controls.pending_restore or self.controls.fullscreen_controller.user_hidden):
             return
         screen = self.placement_screen()
         if screen:
@@ -1055,6 +1057,8 @@ class Pet(QWidget):
 
     def remove_screen(self, screen):
         self.unwatch_screen(screen)
+        if self.controls:
+            self.controls.screen_removed(screen)
         if screen == self.dock_screen:
             self.clear_dock(remember=False)
         if screen == self.drag_screen:
@@ -1263,6 +1267,8 @@ class Pet(QWidget):
         gesture = self.machine.press(self.point_fields(position))
         if gesture is None:
             return
+        if self.controls:
+            self.controls.cancel_restore()
         self.drop_target = None
         self.gesture = gesture
         self.press_region = region

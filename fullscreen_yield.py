@@ -1,5 +1,6 @@
-"""Detect fullscreen foreground applications on the pet's monitor and coordinate yield/restore."""
+"""Detect fullscreen applications on the pet's monitor and coordinate yield/restore."""
 from dataclasses import dataclass
+from functools import lru_cache
 import os
 import sys
 
@@ -68,58 +69,127 @@ class FullscreenYieldController:
         return None
 
 
+@dataclass(frozen=True)
+class Window:
+    rect: tuple[int, int, int, int]
+    owner_pid: int
+    class_name: str
+    visible: bool = True
+    iconic: bool = False
+    cloaked: bool = False
+    alpha: int | None = None
+
+
+def should_yield_for_monitor_stack(windows, monitor_rect, *, self_pid):
+    """First substantial visible window in Z order owns the decision."""
+    l, t, r, b = monitor_rect
+    if r <= l or b <= t:
+        return False
+    for window in windows:
+        if (not window.visible or window.iconic or window.cloaked or window.alpha == 0
+                or window.owner_pid == self_pid or window.class_name in SHELL_CLASSES):
+            continue
+        x, y, right, bottom = window.rect
+        area = max(0, min(right, r)-max(x, l)) * max(0, min(bottom, b)-max(y, t))
+        if area * 100 < 15 * (r-l) * (b-t):
+            continue
+        return should_yield_for_foreground(window.rect, monitor_rect, class_name=window.class_name,
+                                           owner_pid=window.owner_pid, self_pid=self_pid,
+                                           same_monitor=True)
+    return False
+
+
+def _rect(rect):
+    return rect.left, rect.top, rect.right, rect.bottom
+
+
+class _Desktop:
+    def __init__(self):
+        import ctypes as c
+        from ctypes import wintypes as w
+
+        class MonitorInfo(c.Structure):
+            _fields_ = [("cbSize", w.DWORD), ("rcMonitor", w.RECT),
+                        ("rcWork", w.RECT), ("dwFlags", w.DWORD)]
+
+        # Private function objects: changing signatures must not affect other ctypes users.
+        user = c.WinDLL("user32")
+        dwm = c.WinDLL("dwmapi")
+        self.info = MonitorInfo
+        ptr = c.POINTER
+
+        def bind(fn, result, *args):
+            fn.argtypes, fn.restype = args, result
+            return fn
+
+        self.top = bind(user.GetTopWindow, w.HWND, w.HWND)
+        self.next = bind(user.GetWindow, w.HWND, w.HWND, w.UINT)
+        self.visible = bind(user.IsWindowVisible, w.BOOL, w.HWND)
+        self.iconic = bind(user.IsIconic, w.BOOL, w.HWND)
+        self.pid = bind(user.GetWindowThreadProcessId, w.DWORD, w.HWND, ptr(w.DWORD))
+        self.name = bind(user.GetClassNameW, c.c_int, w.HWND, w.LPWSTR, c.c_int)
+        self.monitor = bind(user.MonitorFromWindow, w.HMONITOR, w.HWND, w.DWORD)
+        self.monitor_info = bind(user.GetMonitorInfoW, w.BOOL, w.HMONITOR, ptr(MonitorInfo))
+        self.bounds = bind(user.GetWindowRect, w.BOOL, w.HWND, ptr(w.RECT))
+        self.style = bind(user.GetWindowLongW, w.LONG, w.HWND, c.c_int)
+        self.layer = bind(user.GetLayeredWindowAttributes, w.BOOL, w.HWND,
+                          ptr(w.DWORD), ptr(c.c_ubyte), ptr(w.DWORD))
+        self.attr = bind(dwm.DwmGetWindowAttribute, c.c_long, w.HWND, w.DWORD, c.c_void_p, w.DWORD)
+        self.context = bind(user.GetThreadDpiAwarenessContext, w.HANDLE)
+        self.awareness = bind(user.GetAwarenessFromDpiAwarenessContext, c.c_int, w.HANDLE)
+
+    def windows(self):
+        import ctypes as c
+        from ctypes import wintypes as w
+
+        hwnd = self.top(None)
+        seen = set()
+        while hwnd and hwnd not in seen and len(seen) < 4096:
+            seen.add(hwnd)
+            current, hwnd = hwnd, self.next(hwnd, 2)  # GW_HWNDNEXT before inspecting a dying window
+            if not self.visible(current) or self.iconic(current):
+                continue
+            pid = w.DWORD()
+            name = c.create_unicode_buffer(256)
+            if (not self.pid(current, c.byref(pid)) or pid.value == os.getpid()
+                    or not self.name(current, name, len(name)) or name.value in SHELL_CLASSES):
+                continue
+            cloaked = w.DWORD()
+            if self.attr(current, 14, c.byref(cloaked), c.sizeof(cloaked)) == 0 and cloaked.value:
+                continue
+            alpha = None
+            if self.style(current, -20) & 0x80000:  # GWL_EXSTYLE / WS_EX_LAYERED
+                opacity, flags = c.c_ubyte(), w.DWORD()
+                if self.layer(current, None, c.byref(opacity), c.byref(flags)) and flags.value & 2:
+                    alpha = opacity.value  # LWA_ALPHA
+            rect = w.RECT()
+            if self.attr(current, 9, c.byref(rect), c.sizeof(rect)) != 0:
+                if not self.bounds(current, c.byref(rect)):
+                    continue
+            yield Window(_rect(rect), pid.value, name.value, alpha=alpha)
+
+    def probe(self, hwnd):
+        import ctypes as c
+        # Both monitor info and the legacy bounds fallback must be physical pixels.
+        if self.awareness(self.context()) != 2:  # DPI_AWARENESS_PER_MONITOR_AWARE
+            return False
+        monitor = self.monitor(hwnd, 2)
+        info = self.info()
+        info.cbSize = c.sizeof(info)
+        if not monitor or not self.monitor_info(monitor, c.byref(info)):
+            return False
+        return should_yield_for_monitor_stack(self.windows(), _rect(info.rcMonitor), self_pid=os.getpid())
+
+
+@lru_cache(maxsize=1)
+def _desktop():
+    return _Desktop()
+
+
 def is_pet_monitor_fullscreen(pet_hwnd: int) -> bool:
-    """Probe Windows foreground window bounds against the monitor hosting pet_hwnd."""
     if sys.platform != "win32" or not pet_hwnd:
         return False
     try:
-        import ctypes
-        from ctypes import wintypes
-
-        class MONITORINFO(ctypes.Structure):
-            _fields_ = [
-                ("cbSize", wintypes.DWORD),
-                ("rcMonitor", wintypes.RECT),
-                ("rcWork", wintypes.RECT),
-                ("dwFlags", wintypes.DWORD),
-            ]
-
-        user32 = ctypes.windll.user32
-        fg = user32.GetForegroundWindow()
-        if not fg or fg == pet_hwnd:
-            return False
-        if not user32.IsWindowVisible(fg) or user32.IsIconic(fg):
-            return False
-
-        owner_pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(fg, ctypes.byref(owner_pid))
-
-        class_buf = ctypes.create_unicode_buffer(256)
-        user32.GetClassNameW(fg, class_buf, 256)
-
-        win_rect = wintypes.RECT()
-        if not user32.GetWindowRect(fg, ctypes.byref(win_rect)):
-            return False
-
-        monitor_nearest = 2
-        fg_mon = user32.MonitorFromWindow(fg, monitor_nearest)
-        pet_mon = user32.MonitorFromWindow(wintypes.HWND(pet_hwnd), monitor_nearest)
-        if not fg_mon or not pet_mon or fg_mon != pet_mon:
-            return False
-
-        info = MONITORINFO()
-        info.cbSize = ctypes.sizeof(MONITORINFO)
-        if not user32.GetMonitorInfoW(fg_mon, ctypes.byref(info)):
-            return False
-
-        mon = info.rcMonitor
-        return should_yield_for_foreground(
-            (win_rect.left, win_rect.top, win_rect.right, win_rect.bottom),
-            (mon.left, mon.top, mon.right, mon.bottom),
-            class_name=class_buf.value,
-            owner_pid=owner_pid.value,
-            self_pid=os.getpid(),
-            same_monitor=True,
-        )
+        return _desktop().probe(pet_hwnd)
     except (OSError, AttributeError, TypeError, ValueError):
         return False

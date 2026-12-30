@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QTabWidget, QVBoxLayout, QWidget,
 )
 
+from action_state import Action
 from fullscreen_yield import FullscreenYieldController, is_pet_monitor_fullscreen
 from focus_session import FocusSession
 from care import Care
@@ -511,6 +512,9 @@ class DesktopControls:
             enabled=preferences.options.fullscreen_yield,
             user_hidden=preferences.options.start_hidden,
         )
+        self.yield_snapshot = None
+        self.restore_generation = 0
+        self.pending_restore = None
         self._fullscreen_probe = is_pet_monitor_fullscreen
         self.care = Care(self)
         self.fullscreen_timer = QTimer(pet)
@@ -636,6 +640,8 @@ class DesktopControls:
                 periodic.start(options.refresh_minutes * 60_000)
         if pet.dock:
             pet.wake()
+        if not options.fullscreen_yield:
+            self.cancel_restore()
         yield_action = self.fullscreen_controller.set_enabled(options.fullscreen_yield)
         if yield_action == "show" and not pet.closing:
             self.reveal()
@@ -655,11 +661,18 @@ class DesktopControls:
             return
         if not pet.isVisible() and not self.fullscreen_controller.yielded:
             return
+        if not QApplication.screens():
+            return
         full = bool(self._fullscreen_probe(int(pet.winId())))
         if full and not self.fullscreen_controller.yielded:
             pet.remember_position()
         action = self.fullscreen_controller.update(full, busy_dragging=pet.gesture is not None)
         if action == "hide":
+            pending = self.pending_restore
+            self.cancel_restore()
+            screen = pet.placement_screen()
+            side = pet.dock.side if pet.dock else (pending[1] if pending else "")
+            self.yield_snapshot = (pet.pos(), screen, side)
             pet.finish_gesture()
             pet.drop_target = None
             pet.clear_dock()
@@ -669,10 +682,51 @@ class DesktopControls:
             pet.hide()
             pet.note("fullscreen_yield", yielded=True)
         elif action == "show":
-            self.reveal()
+            self._restore_from_yield()
             pet.note("fullscreen_yield", yielded=False)
 
+    def cancel_restore(self):
+        self.restore_generation += 1
+        self.yield_snapshot = self.pending_restore = None
+
+    def screen_removed(self, screen):
+        if self.yield_snapshot and self.yield_snapshot[1] == screen:
+            self.yield_snapshot = None
+        if self.pending_restore and self.pending_restore[0] == screen:
+            self.cancel_restore()
+
+    def _restore_from_yield(self):
+        snapshot = self.yield_snapshot
+        self.cancel_restore()
+        pet = self.pet
+        if not snapshot or snapshot[1] not in QApplication.screens():
+            pet.reconcile_screens()
+        else:
+            pos, screen, side = snapshot
+            pet.move(placement.clamp(pos, screen.availableGeometry(), pet.size()))
+            if side in pet.dock_sides and side not in pet.dock_edges(screen):
+                self.pending_restore = screen, side
+        self._show_pet()
+        self._resume_dock(self.restore_generation)
+
+    def _resume_dock(self, generation):
+        pet = self.pet
+        if generation != self.restore_generation or pet.closing:
+            return
+        if self.pending_restore:
+            screen, side = self.pending_restore
+            if (screen in QApplication.screens() and pet.isVisible() and not pet.dock
+                    and pet.gesture is None and not pet.drop_target):
+                if pet.machine.update().action != Action.IDLE:
+                    QTimer.singleShot(100, pet, lambda: self._resume_dock(generation))
+                    return
+                self.pending_restore = None
+                pet.start_dock(side, screen)
+            self.pending_restore = None
+        pet.remember_position()
+
     def reveal(self):
+        self.cancel_restore()
         self.fullscreen_controller.set_user_hidden(False)
         self._show_pet()
         self.pet.remember_position()
@@ -684,6 +738,7 @@ class DesktopControls:
         self.pet.sync_surfaces()
 
     def toggle_visibility(self):
+        self.cancel_restore()
         if self.pet.isVisible():
             self.fullscreen_controller.set_user_hidden(True)
             self.pet.finish_gesture()
@@ -721,6 +776,7 @@ class DesktopControls:
         if screen not in QApplication.screens():
             pet.reconcile_screens()
             return
+        self.cancel_restore()
         pet.finish_gesture()
         pet.drag_screen = pet.drop_target = None
         pet.clear_dock(remember=False)
@@ -773,6 +829,7 @@ class DesktopControls:
                 self.reveal()
 
     def close(self):
+        self.cancel_restore()
         self.fullscreen_timer.stop()
         self.focus_session.close()
         self.care.timer.stop()

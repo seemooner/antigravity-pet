@@ -6,7 +6,11 @@ import unittest
 from lz4 import block
 from PySide6.QtWidgets import QApplication
 
-from fullscreen_yield import FullscreenYieldController, should_yield_for_foreground
+from fullscreen_yield import (FullscreenYieldController, Window, should_yield_for_foreground,
+                              should_yield_for_monitor_stack)
+from test_placement import PetFixture, Screen
+from unittest.mock import patch
+from PySide6.QtCore import QRect
 from motion import MotionPack
 from pet_preferences import Preferences
 from pet_v01 import Pet
@@ -137,3 +141,117 @@ class DesktopOptionsIntegrationTests(unittest.TestCase):
                 self.assertFalse(pet.controls.fullscreen_controller.yielded)
             finally:
                 pet.close()
+
+
+class StackTests(unittest.TestCase):
+    def test_coverage_and_occlusion(self):
+        monitor = (0, 0, 1000, 1000)
+        full = Window((-1000, 0, 1000, 1000), 2, "ToolPlayer")
+
+        def probe(*windows):
+            return should_yield_for_monitor_stack(windows, monitor, self_pid=1)
+
+        self.assertTrue(probe(Window((-900, 0, 10, 1000), 3, "Other"),
+                              Window((0, 0, 149, 1000), 3, "Float"), full))
+        self.assertFalse(probe(Window((0, 0, 150, 1000), 3, "Editor"), full))
+        for inset in (0, 2, 3, 40):
+            self.assertEqual(probe(Window((0, 0, 1000, 1000-inset), 2, "App"), full), inset <= 2)
+        for props in (dict(visible=False), dict(iconic=True), dict(cloaked=True), dict(alpha=0)):
+            self.assertTrue(probe(Window((0, 0, 800, 800), 3, "Overlay", **props), full))
+        self.assertFalse(probe(Window(monitor, 1, "Pet"), Window(monitor, 3, "Progman")))
+
+
+class RestoreTests(PetFixture):
+    def setUp(self):
+        super().setUp()
+        p = patch.object(QApplication, "screens", return_value=[self.screen])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def hide_docked(self):
+        p = self.pet
+        p.start_desktop()
+        p.start_dock("left")
+        c = p.controls
+        c._fullscreen_probe = lambda hwnd: True
+        c.poll_fullscreen()
+        c.poll_fullscreen()
+        self.assertFalse(p.isVisible())
+        c._fullscreen_probe = lambda hwnd: False
+        return c
+
+    def test_exit_yielded(self):
+        self.hide_docked()
+        self.pet.close()
+        self.assertEqual(Preferences(self.prefs.path).placement.dock_side, "left")
+
+    def test_removal(self):
+        c = self.hide_docked()
+        self.pet.remove_screen(self.screen)
+        self.assertIsNone(c.yield_snapshot)
+        c.poll_fullscreen()
+        self.assertTrue(self.pet.isVisible())
+        self.assertIsNone(self.pet.dock)
+
+    def test_defer_then_restore(self):
+        c = self.hide_docked()
+        animation = self.pet.machine.play_interaction(10000)
+        c.poll_fullscreen()
+        self.assertIsNotNone(c.pending_restore)
+        self.pet.machine.finish_playback(animation)
+        c._resume_dock(c.restore_generation)
+        self.assertEqual(self.pet.dock.side, "left")
+
+    def test_new_move_cancels(self):
+        c = self.hide_docked()
+        animation = self.pet.machine.play_interaction(10000)
+        c.poll_fullscreen()
+        generation = c.restore_generation
+        c.move_to_screen(self.screen)
+        self.pet.machine.finish_playback(animation)
+        c._resume_dock(generation)
+        self.assertIsNone(self.pet.dock)
+        self.assertIsNone(c.pending_restore)
+
+    def test_mixed_dpi_move_and_removal(self):
+        left = Screen("A", QRect(-1920, 0, 1280, 720))
+        right = Screen("B", QRect(0, 0, 2048, 1152))
+        left.devicePixelRatio = lambda: 1.5
+        right.devicePixelRatio = lambda: 1.25
+        screens = [left, right]
+        p, c = self.pet, self.pet.controls
+        with patch.object(QApplication, "screens", return_value=screens), \
+                patch.object(QApplication, "primaryScreen", return_value=right):
+            c.move_to_screen(left)
+            self.assertIn("right", p.dock_edges(left))
+            p.start_dock("left", left)
+            c._fullscreen_probe = lambda hwnd: True
+            c.poll_fullscreen()
+            self.assertEqual(c.yield_snapshot[1:], (left, "left"))
+            c.move_to_screen(right)
+            c._fullscreen_probe = lambda hwnd: False
+            c.poll_fullscreen()
+            self.assertTrue(right.geometry().contains(p.geometry()))
+            self.assertIsNone(p.dock)
+            c.move_to_screen(left)
+            p.start_dock("left", left)
+            c._fullscreen_probe = lambda hwnd: True
+            c.poll_fullscreen()
+            screens.remove(left)
+            p.remove_screen(left)
+            c._fullscreen_probe = lambda hwnd: False
+            c.poll_fullscreen()
+            self.assertTrue(right.geometry().contains(p.geometry()))
+            self.assertEqual(self.prefs.placement.screen, "B")
+            self.assertIsNone(p.dock)
+
+    def test_free_position_before_hide(self):
+        p = self.pet
+        p.start_desktop()
+        p.move(200, 125)
+        p.controls._fullscreen_probe = lambda hwnd: True
+        p.controls.poll_fullscreen()
+        p.move(10, 30)
+        p.close()
+        self.assertEqual(Preferences(self.prefs.path).placement.rx,
+                         200/(self.screen.availableGeometry().width()-p.width()))
