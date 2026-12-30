@@ -1,5 +1,6 @@
 """Isolated native two-hour wardrobe trial with progress and a bounded end."""
 import ctypes as c
+from ctypes import wintypes
 from collections import Counter
 from datetime import datetime
 import json
@@ -20,6 +21,34 @@ class Counters(c.Structure):
         "peak_nonpaged", "nonpaged", "pagefile", "peak_pagefile", "private")]
 
 
+_GUI_RESOURCES_API = None
+
+
+def _gui_resources_api():
+    global _GUI_RESOURCES_API
+    if _GUI_RESOURCES_API is None:
+        api = c.WinDLL("user32", use_last_error=True).GetGuiResources
+        api.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        api.restype = wintypes.DWORD
+        _GUI_RESOURCES_API = api
+    return _GUI_RESOURCES_API
+
+
+def gui_resource(process, kind):
+    api = _gui_resources_api()
+    c.set_last_error(0)
+    count = api(process, kind)
+    return None if count == 0 and c.get_last_error() else count
+
+
+def gui_summary(samples, key):
+    values = [s[key] for s in samples if s[key] is not None]
+    return dict(valid=len(values), missing=len(samples)-len(values),
+                peak=max(values, default=None), window_overlap=len(values) < 60,
+                first30=median(values[:30]) if values else None,
+                last30=median(values[-30:]) if values else None)
+
+
 def memory():
     process = c.c_void_p(-1)
     counters = Counters()
@@ -30,7 +59,8 @@ def memory():
     if not c.windll.kernel32.GetProcessHandleCount(process, c.byref(handles)):
         raise c.WinError()
     return dict(ws=round(counters.ws/2**20, 3), private=round(counters.private/2**20, 3),
-                peak_ws=round(counters.peak_ws/2**20, 3), handles=handles.value)
+                peak_ws=round(counters.peak_ws/2**20, 3), handles=handles.value,
+                gdi=gui_resource(process, 0), user=gui_resource(process, 1))
 
 
 def run(pet, folder, *, seconds=7200):
@@ -92,6 +122,8 @@ def run(pet, folder, *, seconds=7200):
     finally:
         summary = dict(requested_seconds=seconds, complete=elapsed>=seconds and completed==swaps,
                        seconds=elapsed,cycles=completed,pid=os.getpid())
+        for key in ("gdi", "user"):
+            summary[key] = gui_summary(samples, key)
         if samples:
             for k in ("private","ws","handles"):
                 values = [s[k] for s in samples]
