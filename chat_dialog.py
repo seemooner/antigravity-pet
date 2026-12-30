@@ -48,6 +48,7 @@ class ChatDialog(QDialog):
         self.network = QNetworkAccessManager(self)
         self.reply = None
         self.history = []
+        self._status_warn = False
         self.timeout = QTimer(self)
         self.timeout.setSingleShot(True)
         self.timeout.timeout.connect(lambda: self.stop("等待超时，可重新发送"))
@@ -182,6 +183,7 @@ class ChatDialog(QDialog):
             self.submit.update()
 
     def _set_status(self, text, *, warn=False):
+        self._status_warn = warn
         self.status.setText(text)
         tok = TOKENS[self._theme]
         color = tok["warn_fg"] if warn else PALETTES[self._theme][4]
@@ -221,10 +223,14 @@ class ChatDialog(QDialog):
         bar = self.transcript.verticalScrollBar()
         bar.setValue(bar.maximum())
 
-    def open_current(self):
-        self._theme = self.pet.preferences.options.theme
-        self.setStyleSheet(card_style(self._theme))
+    def apply_theme(self, theme):
+        self._theme = theme
+        self.setStyleSheet(card_style(theme))
         self.render_transcript()
+        self._set_status(self.status.text(), warn=self._status_warn)
+
+    def open_current(self):
+        self.apply_theme(self.pet.preferences.options.theme)
         configured = self.is_configured()
         self.set_connection_expanded(not configured)
         self.show()
@@ -265,17 +271,17 @@ class ChatDialog(QDialog):
                 raise ValueError
         except ValueError:
             self.set_connection_expanded(True)
-            self.status.setText("请填写 HTTPS 服务地址。仅本机可用 HTTP，不支持查询参数。")
+            self._set_status("请填写 HTTPS 服务地址。仅本机可用 HTTP，不支持查询参数。")
             return
         if not text or not model:
             if not model:
                 self.set_connection_expanded(True)
-            self.status.setText("请填写模型和消息。")
+            self._set_status("请填写模型和消息。")
             return
         key = self.key.text().strip()
         if key and (not key.isascii() or not key.isprintable()):
             self.set_connection_expanded(True)
-            self.status.setText("请检查密钥格式。")
+            self._set_status("请检查密钥格式。")
             return
         request = QNetworkRequest(url)
         request.setHeader(QNetworkRequest.ContentTypeHeader, "application/json")
@@ -290,7 +296,7 @@ class ChatDialog(QDialog):
         payload = json.dumps(dict(model=model, messages=messages, stream=False)).encode()
         self.retry.hide()
         self.busy(True)
-        self.status.setText("正在等待回复…")
+        self._set_status("正在等待回复…")
         reply = self.reply = self.network.post(request, payload)
         reply.setReadBufferSize(LIMIT + 1)
         reply.readyRead.connect(lambda: self.check_size(reply))
@@ -351,7 +357,19 @@ class ChatDialog(QDialog):
         if self.pet.isVisible() and not self.pet.dock and self.pet.gesture is None:
             self.pet.start_chat_reaction(track)
 
-    def hideEvent(self, event):
+    def _forget_session(self):
         self.key.clear()
         self.clear_chat()
+
+    def done(self, result):
+        self._forget_session()
+        super().done(result)
+
+    def closeEvent(self, event):
+        self._forget_session()
+        super().closeEvent(event)
+
+    def hideEvent(self, event):
+        if not (event.spontaneous() and self.isMinimized()):
+            self._forget_session()
         super().hideEvent(event)

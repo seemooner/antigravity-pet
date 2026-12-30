@@ -610,10 +610,20 @@ class DesktopControls:
             self.menu.setStyleSheet(menu_style(options.theme))
         if pet._quota_ui is not None:
             pet.quota_ui.set_theme(options.theme)
-        if hasattr(pet, "stars"):
-            for surface in pet.stars.windows.values():
-                surface.setWindowFlag(Qt.WindowStaysOnTopHint, options.always_on_top)
-            pet.stars.place()
+        stars = getattr(pet, "stars", None)
+        primary = getattr(stars, "token", None)
+        fallback = self.tokens
+        for panel in (primary, fallback if fallback is not primary else None):
+            if panel is not None and panel._theme != options.theme:
+                panel._apply_theme(options.theme)
+                panel.refresh_table()
+        if self.chat is not None and self.chat._theme != options.theme:
+            self.chat.apply_theme(options.theme)
+        if stars is not None:
+            for surface in stars.windows.values():
+                if bool(surface.windowFlags() & Qt.WindowStaysOnTopHint) != options.always_on_top:
+                    surface.setWindowFlag(Qt.WindowStaysOnTopHint, options.always_on_top)
+            stars.place()
         if self.companion is not None:
             self.companion.apply_theme(options.theme)
         if pet.quota_client:
