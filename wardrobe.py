@@ -145,6 +145,9 @@ def wear(pet, key, match):
         else:
             pet.wake()
     pet.costume_accent = ACCENTS.get(key) if match else None
+    focus = getattr(getattr(pet, "controls", None), "focus_session", None)
+    if focus:
+        focus.sync()
     if hasattr(pet, "stars"):
         for surface in pet.stars.windows.values():
             surface.update()

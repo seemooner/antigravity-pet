@@ -37,6 +37,10 @@ class StarController(QObject):
         self.quota.detail.installEventFilter(self)
         self.token.installEventFilter(self)
         self.sync()
+        # StarController is attached to the pet only after this constructor returns.
+        focus = getattr(pet.controls, "focus_session", None)
+        if getattr(focus, "capsule", None):
+            focus.capsule.queue()
         if demo:
             self.token.refresh.clicked.disconnect(self.token.scan)
             self.token.refresh.clicked.connect(self.populate_demo)

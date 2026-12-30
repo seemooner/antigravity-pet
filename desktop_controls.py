@@ -642,6 +642,7 @@ class DesktopControls:
             self.fullscreen_timer.start()
         else:
             self.fullscreen_timer.stop()
+        self.focus_session.sync()
         pet.note("preferences", theme=options.theme, pet_size=options.pet_size, activity=options.activity,
                  random_peek=options.random_peek, fullscreen_yield=options.fullscreen_yield,
                  refresh_minutes=options.refresh_minutes, always_on_top=options.always_on_top,

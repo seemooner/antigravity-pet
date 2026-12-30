@@ -4,11 +4,12 @@ from math import ceil
 from time import monotonic, time
 
 from PySide6.QtCore import QObject, QTimer, Qt
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QSpinBox
 
 from action_state import Phase
 from companion_personal import ReactionBubble
 from focus_store import FocusStore
-from star_card_style import menu_style
+from star_card_style import card_style, menu_style
 
 
 class Countdown:
@@ -100,6 +101,32 @@ class Countdown:
         return f"{prefix}{self.kind}  {minutes:02d}:{seconds:02d}{suffix}"
 
 
+class FocusCustomDialog(QDialog):
+    def __init__(self, parent, theme):
+        super().__init__(parent)
+        self.setWindowTitle("自定义时长")
+        self.setStyleSheet(card_style(theme))
+        form = QFormLayout(self)
+        self.focus = QSpinBox()
+        self.rest = QSpinBox()
+        for label, field, low, high, value in (("专注", self.focus, 5, 120, 25),
+                                                ("休息", self.rest, 0, 30, 0)):
+            field.setRange(low, high)
+            field.setValue(value)
+            field.setSuffix(" 分钟")
+            field.setAccessibleName(label)
+            form.addRow(label, field)
+        self.rest.setSpecialValueText("不休息")
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText("开始")
+        buttons.button(QDialogButtonBox.Ok).setDefault(True)
+        buttons.button(QDialogButtonBox.Cancel).setText("取消")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        self.focus.selectAll()
+
+
 class FocusSession(QObject):
     def __init__(self, controls):
         super().__init__(controls.pet)
@@ -108,7 +135,9 @@ class FocusSession(QObject):
         self.state = Countdown()
         self.wall = time
         self.store = FocusStore(getattr(getattr(self.pet, "companion", None), "path", None))
+        self.custom = None
         self.closed = False
+        self.capsule = None
         self.alarm = QTimer(self)
         self.alarm.setSingleShot(True)
         self.alarm.setTimerType(Qt.PreciseTimer)
@@ -125,8 +154,20 @@ class FocusSession(QObject):
                 hint = self.state.kind + ("中" if self.state.deadline is not None else "已暂停")
             self.controls.tray.setToolTip(title + (" · " + hint if hint else ""))
 
+        self.sync()
         if hasattr(self.pet, "wake") and not self.closed:
             self.pet.wake()
+
+    def sync(self):
+        if self.closed:
+            return
+        if self.custom:
+            self.custom.setStyleSheet(card_style(self.controls.preferences.options.theme))
+        if self.state.kind and self.capsule is None:
+            from focus_capsule import FocusCapsule
+            self.capsule = FocusCapsule(self)
+        if self.capsule:
+            self.capsule.sync()
 
     def advance(self):
         self.command(None)
@@ -148,6 +189,7 @@ class FocusSession(QObject):
             self.schedule(now)
             if timely and not stop:
                 self.notify(kind)
+                self.sync()
         elif command is not None:
             if command == state.toggle:
                 state.toggle(now)
@@ -158,6 +200,17 @@ class FocusSession(QObject):
             self.schedule(now)
         elif not self.alarm.isActive() and state.deadline is not None:
             self.schedule(now)
+
+    def configure(self):
+        if self.closed or self.state.kind or self.custom:
+            return
+        dialog = self.custom = FocusCustomDialog(self.pet, self.controls.preferences.options.theme)
+        try:
+            if dialog.exec() == QDialog.Accepted:
+                self.command(self.state.start_custom, dialog.focus.value(), dialog.rest.value())
+        finally:
+            self.custom = None
+            dialog.deleteLater()
 
     def notify(self, kind):
         p = self.pet
@@ -208,6 +261,7 @@ class FocusSession(QObject):
                 lambda checked=False, k=kind, m=minutes: self.command(self.state.start, k, m)))
         presets.append(menu.addAction("专注 25 分钟 + 休息 5 分钟",
                                       lambda: self.command(self.state.start, "专注", 25, True)))
+        presets.append(menu.addAction("自定义时长…", self.configure))
         pause = menu.addAction("暂停")
         cancel = menu.addAction("结束本轮")
         for action, command in ((pause, self.state.toggle), (cancel, self.state.cancel)):
@@ -244,5 +298,10 @@ class FocusSession(QObject):
         if self.closed:
             return
         self.closed = True
+        if self.capsule:
+            self.capsule.shutdown()
+            self.capsule = None
+        if self.custom:
+            self.custom.reject()
         self.alarm.stop()
         self.state.cancel()

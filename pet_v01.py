@@ -311,6 +311,11 @@ class Pet(QWidget):
                       entry_frame=self.entry.frame if self.entry else None)
         return state
 
+    def sync_focus(self):
+        focus = getattr(getattr(self, "controls", None), "focus_session", None)
+        if getattr(focus, "capsule", None):
+            focus.capsule.queue()
+
     def wake(self):
         if not self.closing and self.isVisible():
             self.timer.start(0)
@@ -819,6 +824,7 @@ class Pet(QWidget):
         if names.bubbles and self.isVisible() and self.gesture is None and not self.closing:
             if self.reaction_bubble is None:
                 self.reaction_bubble = ReactionBubble(self)
+                self.sync_focus()
             theme = self.preferences.options.theme if self.preferences else "dark"
             line = reaction(names, *self.last_reaction, level=resolve_stage(snap).level, tap=self.last_tap_track,
                             chat=self.last_chat_cue)
@@ -908,6 +914,7 @@ class Pet(QWidget):
         if hasattr(self,'stars'):
             self.dock.compact=True
         self.dock_screen = screen
+        self.sync_focus()
         if hasattr(self, 'stars'):
             self.stars.pending.start(0)
         screen.geometryChanged.connect(self.dock_geometry_changed)
@@ -964,6 +971,7 @@ class Pet(QWidget):
             self.dock_screen.availableGeometryChanged.disconnect(self.dock_geometry_changed)
             self.quota_ui.hide()
             self.dock = self.dock_screen = self.dock_phase = None
+            self.sync_focus()
             self.life_last_ns = time.perf_counter_ns()
             if hasattr(self, 'stars'):
                 self.stars.pending.start(0)
@@ -1268,6 +1276,8 @@ class Pet(QWidget):
 
     def closeEvent(self, event):
         self.closing = True
+        if self.controls:
+            self.controls.focus_session.close()
         if hasattr(self, "stars"):
             self.stars.close()
         journal.emit("window_close")
