@@ -6,59 +6,92 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$root = [System.IO.Path]::GetFullPath($InstallRoot)
-$source = Join-Path $PackageRoot 'AntigravityPet'
-$version = (Get-Content -LiteralPath (Join-Path $PackageRoot 'VERSION.txt') -Raw).Trim()
-if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+-local$') { throw 'Invalid package version.' }
-
-New-Item -ItemType Directory -Path $root -Force | Out-Null
-$root = (Resolve-Path -LiteralPath $root).Path
-$target = Join-Path $root $version
-$manager = Join-Path $PSScriptRoot 'Manage.ps1'
-if (!(Test-Path -LiteralPath $manager)) { throw 'Missing Manage.ps1' }
-if (Test-Path -LiteralPath $target) {
-    if (!$AdoptExisting -or (Test-Path -LiteralPath "$target/.pet-files.json")) { throw "Version already exists: $target" }
-} elseif ($AdoptExisting) { throw 'No installation to adopt' }
-foreach ($proc in Get-Process AntigravityPet -ErrorAction SilentlyContinue) {
-    if ($proc.Path -and $proc.Path.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Exit the installed pet before upgrading.'
-    }
-}
-& "$PSScriptRoot/Verify.ps1" -PackageRoot $PackageRoot | Out-Null
-$stage = Join-Path $root ('.install-' + [guid]::NewGuid().ToString('N'))
-$source = (Resolve-Path -LiteralPath $source).Path
-if ($stage.StartsWith($source + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+$root = [IO.Path]::GetFullPath($InstallRoot)
+$source = (Resolve-Path -LiteralPath (Join-Path $PackageRoot 'AntigravityPet')).Path
+$prefix = $source.TrimEnd('\') + '\'
+if ($root -eq $source -or $root.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Choose an installation root outside the distributable payload.'
 }
+$version = (Get-Content -LiteralPath (Join-Path $PackageRoot 'VERSION.txt') -Raw).Trim()
+if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+-local$') { throw 'Invalid package version.' }
+$manager = Join-Path $PSScriptRoot 'Manage.ps1'
+$verify = Join-Path $PSScriptRoot 'Verify.ps1'
+if (!(Test-Path -LiteralPath $manager -PathType Leaf)) { throw 'Missing Manage.ps1' }
+$inventory = Get-Content -LiteralPath (Join-Path $PackageRoot 'SHA256.json') -Raw -Encoding UTF8
+$mutex = New-Object Threading.Mutex($false, 'Local\AntigravityPet-InstallControl')
+$stage = $null
+$stageOwned = $false
+$promoted = $false
+$receiptCreated = $false
+try {
+    try { $locked = $mutex.WaitOne(5000) } catch [Threading.AbandonedMutexException] { $locked = $true }
+    if (!$locked) { throw 'Installation manager busy.' }
 
-if ($AdoptExisting) {
-    $stage = $target
-    if ((Get-Item -LiteralPath $stage).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Redirected version' }
-} else {
-    Copy-Item -LiteralPath $source -Destination $stage -Recurse
-}
-$stage = (Resolve-Path -LiteralPath $stage).Path
-$stagePrefix = $stage + [IO.Path]::DirectorySeparatorChar
-$manifest = Get-Content -LiteralPath (Join-Path $PackageRoot 'SHA256.json') -Raw | ConvertFrom-Json
-foreach ($entry in $manifest) {
-    $file = [IO.Path]::GetFullPath((Join-Path $stage $entry.file))
-    if (-not $file.StartsWith($stagePrefix, [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'Manifest entry is outside the staging directory.'
+    $target = Join-Path $root $version
+    $receipt = Join-Path $target '.pet-files.json'
+    if (Test-Path -LiteralPath $target) {
+        if (!$AdoptExisting -or (Test-Path -LiteralPath $receipt)) { throw "Version already exists: $target" }
+    } elseif ($AdoptExisting) { throw 'No installation to adopt' }
+    $verified = & $verify -PackageRoot $PackageRoot -InventoryJson $inventory
+    if ($verified.version -ne $version) { throw 'Package version changed.' }
+
+    New-Item -ItemType Directory -Path $root -Force | Out-Null
+    $root = (Resolve-Path -LiteralPath $root).Path
+    if ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw 'Redirected install root'
     }
-    if ((Get-FileHash -LiteralPath $file).Hash -ne $entry.sha256) {
-        throw "Package verification failed: $($entry.file)"
+
+    if ($AdoptExisting) {
+        $payload = $target
+    } else {
+        $stagePath = Join-Path $root ('.install-' + [guid]::NewGuid().ToString('N'))
+        $stage = (New-Item -ItemType Directory -Path $stagePath).FullName
+        $stageOwned = $true
+        Get-ChildItem -LiteralPath $source -Force | ForEach-Object {
+            Copy-Item -LiteralPath $_.FullName -Destination $stage -Recurse
+        }
+        $payload = $stage
+        $receipt = Join-Path $stage '.pet-files.json'
+    }
+    $verified = & $verify -PackageRoot $PackageRoot -PayloadRoot $payload -InventoryJson $inventory
+    if ($verified.version -ne $version) { throw 'Package version changed.' }
+    $stream = [IO.File]::Open($receipt, [IO.FileMode]::CreateNew)
+    $receiptCreated = $true
+    try {
+        $bytes = [Text.Encoding]::UTF8.GetBytes($inventory)
+        $stream.Write($bytes, 0, $bytes.Length)
+    } finally { $stream.Dispose() }
+
+    if (!$AdoptExisting) {
+        [IO.Directory]::Move($stage, $target)
+        $stageOwned = $false
+        $promoted = $true
+    }
+    & $manager -InstallRoot $root -Action Activate -Version $version | Out-Null
+    Write-Output (Join-Path $target 'AntigravityPet.exe')
+} catch {
+    $failure = $_
+    if (!$failure.Exception.Data['PetActivationRollbackFailed']) {
+        try {
+            if ($promoted) {
+                [IO.Directory]::Move($target, $stage)
+                $stageOwned = $true
+            }
+            if ($AdoptExisting -and $receiptCreated) { [IO.File]::Delete($receipt) }
+        } catch { Write-Warning "Install rollback could not finish: $_" }
+    }
+    throw $failure
+} finally {
+    try {
+        if ($stageOwned -and (Test-Path -LiteralPath $stage)) {
+            $item = Get-Item -LiteralPath $stage -Force
+            if ($item.Parent.FullName.TrimEnd('\') -eq $root.TrimEnd('\') -and
+                !($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                Remove-Item -LiteralPath $item.FullName -Recurse -Force
+            }
+        }
+    } finally {
+        if ($locked) { $mutex.ReleaseMutex() }
+        $mutex.Dispose()
     }
 }
-$prefix = $root.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
-if (-not $stage.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
-    -not $target.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'The staging and destination directories must stay inside the install root.'
-}
-if ('AntigravityPet.exe' -notin $manifest.file -or 'build.json' -notin $manifest.file -or
-    (Get-Content -LiteralPath "$stage/build.json" -Raw -Encoding UTF8 | ConvertFrom-Json).version -ne $version) {
-    throw 'Invalid product manifest'
-}
-Copy-Item -LiteralPath (Join-Path $PackageRoot 'SHA256.json') -Destination (Join-Path $stage '.pet-files.json')
-if (!$AdoptExisting) { [IO.Directory]::Move($stage, $target) }
-& $manager -InstallRoot $root -Action Activate -Version $version | Out-Null
-Write-Output (Join-Path $target 'AntigravityPet.exe')

@@ -50,13 +50,15 @@ function Set-PetLink($path,$v) {
     $sc.TargetPath = $exe
     $sc.WorkingDirectory = Split-Path $exe
     $sc.Description = "Antigravity Pet $v"
-    $sc.Save()
-    if ((Get-LinkedVersion $tmp) -ne $v) { throw 'Shortcut verification failed.' }
-    if (Test-Path -LiteralPath $path) {
-        $backup = Join-Path $root ('.previous-' + [guid]::NewGuid().ToString('N'))
-        [IO.File]::Replace($tmp,$path,$backup)
-        Remove-Item -LiteralPath $backup
-    } else { [IO.File]::Move($tmp,$path) }
+    try {
+        $sc.Save()
+        if ((Get-LinkedVersion $tmp) -ne $v) { throw 'Shortcut verification failed.' }
+        if (Test-Path -LiteralPath $path) {
+            [IO.File]::Replace($tmp,$path,[NullString]::Value)
+        } else { [IO.File]::Move($tmp,$path) }
+    } finally {
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue }
+    }
 }
 function Test-PetFiles($v) {
     $exe = Get-PetExe $v
@@ -96,9 +98,15 @@ function Set-ActiveVersion($v) {
         Set-PetLink $link $v
         if ($auto) { Set-PetLink $startup $v }
     } catch {
-        Set-PetLink $link $current
-        if ($auto) { Set-PetLink $startup $auto }
-        throw
+        $failure = $_
+        try {
+            if ((Get-LinkedVersion $link) -ne $current) { Set-PetLink $link $current }
+            if ($auto -and (Get-LinkedVersion $startup) -ne $auto) { Set-PetLink $startup $auto }
+        } catch {
+            $failure.Exception.Data['PetActivationRollbackFailed'] = $true
+            Write-Warning "Shortcut rollback could not finish: $_"
+        }
+        throw $failure
     }
 }
 Assert-PlainPath $root

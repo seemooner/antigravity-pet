@@ -3,6 +3,7 @@ param(
     [string] $PythonPath = '.venv/Scripts/python.exe',
     [string] $Version = '2.0.0-local',
     [string] $AssetPack = 'out/v184-final/package/AntigravityPet/assets',
+    [string] $AssetLayout,
     [switch] $Sign,
     [string] $Thumbprint,
     [uri] $TimestampUrl,
@@ -19,6 +20,12 @@ try {
         & ./tools/sign_candidate.ps1 -CheckOnly -Thumbprint $Thumbprint -TimestampUrl $TimestampUrl
     } elseif ($Thumbprint -or $TimestampUrl) { throw 'Specify -Sign to enable signing' }
     $python = (Resolve-Path -LiteralPath $PythonPath).Path
+    $assetSpec = Get-Content -LiteralPath 'packaging/asset-layouts.json' -Raw | ConvertFrom-Json
+    $profile = & $python tools/build_manifest.py --profile-for $Version | ConvertFrom-Json
+    if ($LASTEXITCODE -or !$profile) { throw 'Could not select the asset layout.' }
+    if ($PSBoundParameters.ContainsKey('AssetLayout') -and $AssetLayout -cne $profile.id) {
+        throw "Asset layout mismatch for $Version. Expected $($profile.id)."
+    }
     $assets = (Resolve-Path -LiteralPath $AssetPack).Path
     if (Test-Path -LiteralPath $Output) { throw "Output already exists: $Output" }
     $outputPath = (New-Item -ItemType Directory -Path $Output).FullName
@@ -26,19 +33,19 @@ try {
     $spec = (New-Item -ItemType Directory -Path (Join-Path $outputPath 'spec')).FullName
     $manifest = Join-Path $outputPath 'build.json'
     $snapshotAssets = $assets
-    if ($Version -match '^(1\.9|2\.)') {
+    if ($profile.wardrobe) {
         $snapshotAssets = (New-Item -ItemType Directory -Path "$package/AntigravityPet-assets").FullName
-        foreach ($file in 'index.json','frames.bin','pose-transitions.json') {
+        foreach ($file in $assetSpec.base_files) {
             Copy-Item -LiteralPath "$assets/$file" -Destination $snapshotAssets
         }
         & $python tools/compact_wardrobe.py $assets $snapshotAssets
         if ($LASTEXITCODE) { throw 'Costume roundtrip failed.' }
         $poses = New-Item -ItemType Directory -Path "$snapshotAssets/v19-poses"
-        foreach ($i in 0..3) {
-            Copy-Item -LiteralPath "out/v19-poses/$i.png" -Destination $poses.FullName
+        foreach ($file in $assetSpec.wardrobe_files | Where-Object { $_ -like 'v19-poses/*' }) {
+            Copy-Item -LiteralPath "out/$file" -Destination $poses.FullName
         }
     }
-    & $python tools/build_manifest.py $snapshotAssets $Version $manifest
+    & $python tools/build_manifest.py $snapshotAssets $Version $manifest --layout $profile.id
     if ($LASTEXITCODE) { throw 'Input snapshot failed.' }
     $prevErrorAction = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -53,22 +60,22 @@ try {
 
     $app = Join-Path $package 'AntigravityPet'
     $destination = Join-Path $app 'assets'
-    if ($Version -match '^(1\.9|2\.)') {
+    if ($profile.wardrobe) {
         [IO.Directory]::Move($snapshotAssets, $destination)
     } else {
         New-Item -ItemType Directory -Path $destination | Out-Null
-        foreach ($file in 'index.json','frames.bin','pose-transitions.json') {
+        foreach ($file in $assetSpec.base_files) {
             Copy-Item -LiteralPath "$assets/$file" -Destination $destination
         }
     }
-    & $python tools/build_manifest.py $destination $Version $manifest
+    & $python tools/build_manifest.py $destination $Version $manifest --layout $profile.id
     if ($LASTEXITCODE) { throw 'Build inputs changed.' }
     Copy-Item -LiteralPath $manifest -Destination $app
     & $python tools/collect_runtime_notices.py (Join-Path $app 'notices')
     if ($LASTEXITCODE) { throw 'Could not collect runtime notices.' }
     Copy-Item -LiteralPath 'packaging/Manage.ps1' -Destination $app
     Copy-Item -LiteralPath 'packaging/Manage.ps1' -Destination $package
-    Copy-Item -LiteralPath 'packaging/Verify.ps1' -Destination $package
+    Copy-Item -LiteralPath 'packaging/Verify.ps1','packaging/asset-layouts.json' -Destination $package
     Copy-Item -LiteralPath 'packaging/Menu.ps1' -Destination $package
     Copy-Item -LiteralPath 'packaging/Install.ps1' -Destination $package
     Copy-Item -LiteralPath 'packaging/LOCAL-CANDIDATE.md' -Destination $package
