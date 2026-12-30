@@ -7,7 +7,7 @@
 ## 安装与回退
 
 1. 先从托盘退出旧版。若曾手工设置旧版登录启动，请先停用它，避免两个入口同时启动。
-2. 运行本地构建的 `AntigravityPet-2.0.2-Setup-x64.exe`（2.0.2 安装器仍在独立验证中，暂未发布），按需选择桌面快捷方式和登录启动。安装器仅面向当前 Windows 用户，未做数字签名。
+2. 运行本地构建的 `AntigravityPet-2.0.2-Setup-x64.exe`，按需选择桌面快捷方式和登录启动。安装器仅面向当前 Windows 用户，未做数字签名。
 3. 在开始菜单中打开 **Antigravity Pet**。也可以在应用设置中更改登录启动选项。
 
 程序位于 `%LOCALAPPDATA%\Programs\AntigravityPet`。卸载前请退出托盘程序，再从 Windows「已安装的应用」中卸载。卸载会保留 `%LOCALAPPDATA%\AntigravityPet` 中的用户设置和历史。若曾保留旧版，可在退出新版本后从原目录启动旧版。
@@ -33,7 +33,7 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe tools/build_release.py --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 ```
 
-安装包和自检报告写入 `out/release-2.0.2`（2.0.2 安装包暂未完成验收发布）。修改 [图标源文件](branding/antigravity.svg) 后运行 `.\.venv\Scripts\python.exe tools/build_icon.py` 更新多尺寸 ICO。此前的候选版构建脚本仅作历史记录。
+安装包和自检报告写入 `out/release-2.0.2`。修改 [图标源文件](branding/antigravity.svg) 后运行 `.\.venv\Scripts\python.exe tools/build_icon.py` 更新多尺寸 ICO。此前的候选版构建脚本仅作历史记录。
 
 ## 署名与使用范围
 
