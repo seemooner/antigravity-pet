@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 
-from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
@@ -17,6 +17,7 @@ from focus_session import FocusSession
 from care import Care
 from legacy_history_import import import_bailong_history, preview_bailong_history
 import login_start
+import placement
 from pet_preferences import ACTIVITY_LEVELS, PET_SIZES, REFRESH_MINUTES
 from preferences_import import adapt_legacy_settings, preview_preferences
 from quota_history import read_history
@@ -673,9 +674,14 @@ class DesktopControls:
 
     def reveal(self):
         self.fullscreen_controller.set_user_hidden(False)
+        self._show_pet()
+        self.pet.remember_position()
+
+    def _show_pet(self):
         self.pet.show()
         self.pet.wake()
         self.pet.raise_()
+        self.pet.sync_surfaces()
 
     def toggle_visibility(self):
         if self.pet.isVisible():
@@ -691,15 +697,40 @@ class DesktopControls:
             self.reveal()
         self.pet.note("desktop_visibility", visible=self.pet.isVisible())
 
+    def screen_choices(self):
+        screens = QApplication.screens()
+        if len(screens) < 2:
+            return
+        current = self.pet.placement_screen()
+        names = [screen.name().strip() for screen in screens]
+        count = 0
+        for index, screen in enumerate(screens):
+            if screen == current:
+                continue
+            name = names[index]
+            if not name or names.count(name) > 1:
+                name = f"{name or '屏幕'} {index+1}"
+            rect = screen.geometry()
+            yield f"移至 {name.replace('&', '&&')} ({rect.width()}×{rect.height()})", screen
+            count += 1
+            if count == 4:
+                break
+
+    def move_to_screen(self, screen, *, event="desktop_move_screen"):
+        pet = self.pet
+        if screen not in QApplication.screens():
+            pet.reconcile_screens()
+            return
+        pet.finish_gesture()
+        pet.drag_screen = pet.drop_target = None
+        pet.clear_dock(remember=False)
+        pet.move(placement.origin(screen.availableGeometry(), pet.size()))
+        self.reveal()
+        pet.note(event, screen=screen.name())
+
     def find_pet(self):
         app = QApplication.instance()
-        screen = app.screenAt(QCursor.pos()) or app.primaryScreen()
-        self.pet.clear_dock()
-        self.pet.move(screen.availableGeometry().center() -
-                      QPoint(self.pet.width() // 2, self.pet.height() // 2))
-        self.reveal()
-        self.pet.remember_position()
-        self.pet.note("desktop_find", screen=screen.name())
+        self.move_to_screen(app.screenAt(QCursor.pos()) or app.primaryScreen(), event="desktop_find")
 
     def open_book(self):
         from book_dialog import BookDialog

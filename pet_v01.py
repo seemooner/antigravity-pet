@@ -188,7 +188,7 @@ class Pet(QWidget):
         return self._quota_ui
 
     def note(self, event, **fields):
-        if event == "quota_read":
+        if event in ("quota_read", "desktop_move_screen"):
             journal.emit(event, **fields)
         if self.trace:
             with self.trace.open("a", encoding="utf8") as stream:
@@ -1170,9 +1170,11 @@ class Pet(QWidget):
                             )
 
                 motion_items.append(add_actions_submenu)
-                if "left" in self.dock_sides:
+                screen = self.placement_screen()
+                shared = self.dock_edges(screen) if screen else {"left", "right"}
+                if "left" in self.dock_sides and "left" not in shared:
                     motion_items.append(lambda: menu.addAction("停靠左侧", lambda: self.start_dock("left")))
-                if "right" in self.dock_sides:
+                if "right" in self.dock_sides and "right" not in shared:
                     motion_items.append(lambda: menu.addAction("停靠右侧", lambda: self.start_dock("right")))
         add_group(motion_items)
 
@@ -1196,6 +1198,11 @@ class Pet(QWidget):
                 "隐藏桌宠" if self.isVisible() else "显示桌宠",
                 self.controls.toggle_visibility,
             ))
+
+        if self.controls:
+            for label, target in self.controls.screen_choices():
+                window_items.append(lambda text=label, screen=target: menu.addAction(
+                    text, lambda: self.controls.move_to_screen(screen)))
 
         def request_exit():
             journal.emit("exit_request", source="tray" if from_tray else "menu")
