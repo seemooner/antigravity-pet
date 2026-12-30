@@ -62,8 +62,9 @@ class Result(QObject):
 
 
 class Scan(QRunnable):
-    def __init__(self, folder, mailbox, cancelled):
+    def __init__(self, folder, mailbox, cancelled, sequence):
         super().__init__()
+        self.sequence = sequence
         self.folder, self.mailbox, self.cancelled = folder, mailbox, cancelled
 
     def run(self):
@@ -73,7 +74,7 @@ class Scan(QRunnable):
             data = None
         # Never touch a QObject from the worker, even during application teardown.
         if not self.cancelled.is_set():
-            self.mailbox.put(data)
+            self.mailbox.put((self.sequence, data))
 
 
 class Trend(QWidget):
@@ -246,6 +247,7 @@ class TokenDialog(QDialog):
         self._theme = pet.preferences.options.theme if pet.preferences else "dark"
         self.result = Result(self)
         self.mailbox = SimpleQueue()
+        self._sequence = 0
         self.cancelled = Event()
         self.destroyed.connect(self.cancelled.set)
         self.poll = QTimer(self)
@@ -409,17 +411,20 @@ class TokenDialog(QDialog):
         if not self.data:
             self.trend.state_message = "正在只读扫描本机应用会话…"
             self.trend.update()
+        self._sequence += 1
         self.poll.start(80)
-        QThreadPool.globalInstance().start(Scan(self.folder, self.mailbox, self.cancelled))
+        QThreadPool.globalInstance().start(Scan(self.folder, self.mailbox, self.cancelled, self._sequence))
 
     def collect_scan(self):
-        try:
-            data = self.mailbox.get_nowait()
-        except Empty:
-            return
-        self.poll.stop()
-        if not self.cancelled.is_set():
-            self.result.ready.emit(data)
+        while self.poll.isActive() and not self.cancelled.is_set():
+            try:
+                sequence, data = self.mailbox.get_nowait()
+            except Empty:
+                return
+            if sequence == self._sequence:
+                self.poll.stop()
+                self.result.ready.emit(data)
+                return
 
     def shutdown(self):
         self.cancelled.set()

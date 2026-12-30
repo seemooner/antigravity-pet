@@ -1,5 +1,7 @@
 """Read only generation counters in the standalone Antigravity app. Experimental."""
-from collections import Counter
+from collections import Counter, OrderedDict
+from stat import S_ISREG
+from threading import Lock
 from contextlib import closing
 from pathlib import Path
 import sqlite3
@@ -70,27 +72,41 @@ def generation(raw):
 METRICS = ("input", "output", "cache_read", "cache_write")
 
 
-def matched_time(raw, identity, now):
-    """Use the first linked step's creation time, never a file modification time."""
+def _candidate_time(raw, identity):
+    """Keep both linked timestamps so the clock window can move between scans."""
+    def stamp(value):
+        data = fields(value, {1, 2})
+        sec, ns = data[1], data.get(2, 0)
+        if type(sec) is not int or type(ns) is not int or not 0 <= ns < 10**9:
+            raise ValueError
+        return sec, ns
+
     try:
         step = fields(memoryview(raw), {1, 8, 12})
         if step[12] != identity:
             return None
-        def stamp(value):
-            data = fields(value, {1, 2})
-            sec, ns = data[1], data.get(2, 0)
-            if not (1609459200 <= sec <= now + 300 and 0 <= ns < 10**9):
-                raise ValueError
-            return sec, ns
         start = stamp(step[1])
-        if 8 in step and stamp(step[8]) < start:
+        end = stamp(step[8]) if 8 in step else None
+        if end is not None and end < start:
             return None
-        return start
+        return start, end
     except (KeyError, ValueError, TypeError):
         return None
 
 
-def read_one(path, now, cancelled=None):
+def _valid_time(times, now):
+    if times is not None:
+        start, end = times
+        if 1609459200 <= start[0] <= (end or start)[0] <= now + 300:
+            return start
+    return None
+
+
+def matched_time(raw, identity, now):
+    return _valid_time(_candidate_time(raw, identity), now)
+
+
+def _read_candidates(path, cancelled=None):
     if path.is_symlink():
         raise ValueError
     rows = []
@@ -119,9 +135,24 @@ def read_one(path, now, cancelled=None):
                 step = db.execute("SELECT metadata FROM steps WHERE idx=? AND length(metadata)<=4194304 LIMIT 2",
                                   (first,)).fetchall()
                 if len(step) == 1:
-                    ts = matched_time(step[0][0], identity, now)
+                    ts = _candidate_time(step[0][0], identity)
             rows.append(((ids[0][0], idx), identity, usage, ts))
     return rows
+
+
+def _materialize_rows(candidates, now):
+    rows = []
+    for row in candidates:
+        if row is None:
+            rows.append(None)
+        else:
+            key, identity, usage, times = row
+            rows.append((key, identity, usage, _valid_time(times, now)))
+    return rows
+
+
+def read_one(path, now, cancelled=None):
+    return _materialize_rows(_read_candidates(path, cancelled), now)
 
 
 def add_usage(bucket, usage):
@@ -182,24 +213,109 @@ def aggregate(rows, local_day=None):
             "undated": dict(unknown)}
 
 
-def audit(folder, cancelled=None):
+MAX_CACHE_ROWS = 100_000
+_cache = OrderedDict()
+_cache_lock = Lock()
+
+
+def clear_cache():
+    with _cache_lock:
+        _cache.clear()
+
+
+def _signature(path):
+    parts = []
+    for file in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        try:
+            info = file.lstat()
+        except FileNotFoundError:
+            if file == path:
+                raise
+            parts.append(None)
+            continue
+        if not S_ISREG(info.st_mode):
+            raise ValueError("Expected a regular database file")
+        parts.append((info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+    return tuple(parts)
+
+
+def _publish(folder, entries, cancelled):
+    # Replace this directory's snapshot only after a complete scan.
+    with _cache_lock:
+        if cancelled is not None and cancelled.is_set():
+            return
+        for path in list(_cache):
+            if path.parent == folder:
+                del _cache[path]
+        _cache.update(entries)
+        # Empty databases also consume one slot.
+        size = sum(max(1, len(rows)) for _, rows in _cache.values())
+        while size > MAX_CACHE_ROWS:
+            _, (_, rows) = _cache.popitem(last=False)
+            size -= max(1, len(rows))
+
+
+def _evict(paths):
+    if not paths:
+        return
+    with _cache_lock:
+        for path in paths:
+            _cache.pop(path, None)
+
+
+def audit(folder, cancelled=None, *, now=None, use_cache=True):
+    folder = folder.resolve()
     if not folder.is_dir():
         raise FileNotFoundError("未发现应用会话目录")
-    now = time.time()
-    rows = []
+    if now is None:
+        now = time.time()
     paths = sorted(folder.glob("*.db"))
     failed = 0
+    failed_paths = []
+    pending = {}
+    rows = []
     for path in paths:
         if cancelled is not None and cancelled.is_set():
             return None
         try:
-            rows.extend(read_one(path, now, cancelled))
+            before = _signature(path)
+            cached = None
+            if use_cache:
+                with _cache_lock:
+                    cached = _cache.get(path)
+            if cached is not None and cached[0] == before:
+                candidates = cached[1]
+                if _signature(path) != before:
+                    before = _signature(path)
+                    candidates = tuple(_read_candidates(path, cancelled))
+                    if cancelled is not None and cancelled.is_set():
+                        return None
+                    if _signature(path) != before:
+                        raise ValueError("Database changed during read")
+                stable = True
+            else:
+                candidates = tuple(_read_candidates(path, cancelled))
+                if cancelled is not None and cancelled.is_set():
+                    return None
+                stable = before == _signature(path)
+            if use_cache and stable and len(candidates) <= MAX_CACHE_ROWS:
+                pending[path] = before, candidates
+            rows.extend(_materialize_rows(candidates, now))
         except (OSError, sqlite3.Error, ValueError):
             failed += 1
+            failed_paths.append(path)
     if cancelled is not None and cancelled.is_set():
         return None
-    return dict(aggregate(rows), files=len(paths), read=len(paths)-failed, failed=failed,
-                scanned_at=datetime.now().isoformat(timespec="seconds"))
+    result = aggregate(rows)
+    if cancelled is not None and cancelled.is_set():
+        return None
+    if use_cache:
+        if failed == 0:
+            _publish(folder, pending, cancelled)
+        else:
+            _evict(failed_paths)
+    return dict(result, files=len(paths), read=len(paths)-failed, failed=failed,
+                scanned_at=datetime.fromtimestamp(now).isoformat(timespec="seconds"))
 
 
 if __name__ == "__main__":
