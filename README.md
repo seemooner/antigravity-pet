@@ -33,6 +33,8 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python.exe tools/build_release.py --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 ```
 
+构建前按顺序选择显式 `--iscc` 路径、仓库内 `out/toolchain/inno-6.7.3/ISCC.exe`、PATH 中的 ISCC.exe（仅绝对目录，排除当前目录）。脚本对选定的绝对路径执行 Authenticode 验签，要求状态为 Valid 且匹配 Pyrsys B.V. 的固定证书指纹。显式路径无效、验签失败或异常均终止构建。证书轮换时需独立核实新指纹并更新脚本。
+
 安装包和自检报告写入 `out/release-2.0.2`。修改 [图标源文件](branding/antigravity.svg) 后运行 `.\.venv\Scripts\python.exe tools/build_icon.py` 更新多尺寸 ICO。此前的候选版构建脚本仅作历史记录。
 
 ## 署名与使用范围
