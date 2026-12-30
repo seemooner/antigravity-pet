@@ -54,6 +54,11 @@ def asset_digest(path, _file_state):
     return digest(path)
 
 
+def file_state(path):
+    stat = path.stat()
+    return path, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 def verify_costume_files(atlas, folder):
     if not FROZEN:
         return
@@ -76,8 +81,7 @@ def verify_costume_files(atlas, folder):
             continue
         if not isinstance(recorded, str):
             raise ValueError("Invalid costume resource hash")
-        stat = path.stat()
-        if asset_digest(path, (stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)) != recorded:
+        if asset_digest(path, file_state(path)) != recorded:
             raise ValueError("Costume resource hash mismatch")
 
 
@@ -86,8 +90,11 @@ def checked_pack(pet, key):
         return pet.base_pack
     atlas_path = ROOT / "v19-poses" / f"{STYLES[key]}.png"
     folder = ROOT / "v19-polish" / key
+    atlas_state = file_state(atlas_path)
     verify_costume_files(atlas_path, folder)
     atlas = QImage(str(atlas_path))
+    if file_state(atlas_path) != atlas_state:
+        raise ValueError("Costume atlas changed during validation")
     if atlas.width() < 626 or atlas.height() < 313:
         raise ValueError("Invalid costume atlas")
     for x in (0, 313):
@@ -101,7 +108,7 @@ def checked_pack(pet, key):
             first = next((i for i, frame in enumerate(track.frames) if frame[1]), 0)
             pack.decode(name, first)
     from tools.rig_v19_r5 import layers
-    layers(STYLES[key])
+    layers(STYLES[key], atlas=atlas, state=atlas_state)
     return pack
 
 
@@ -190,6 +197,48 @@ def thumbnail(pet, key):
     return image
 
 
+def card_image(pet, key):
+    # At most one successful thumbnail per costume for this pet and base.
+    if getattr(pet, "_card_base", None) is not pet.base_pack:
+        pet._card_base = pet.base_pack
+        pet._cards = {}
+    if key == "original":
+        paths = (pet.base_pack.path,)
+    else:
+        atlas = ROOT / "v19-poses" / f"{STYLES[key]}.png"
+        folder = ROOT / "v19-polish" / key
+        paths = (atlas, folder / "index.json", folder / "frames.bin")
+    try:
+        state = tuple(map(file_state, paths))
+    except OSError:
+        state = None
+    cached = pet._cards.get(key)
+    if cached and state == cached[0]:
+        if key != "original":
+            verify_costume_files(atlas, folder)
+        return cached[1]
+    pet._cards.pop(key, None)
+    previous_layers = None
+    if key != "original":
+        from tools import rig_v19_r5 as _rig
+        previous_layers = _rig._prepared.get(STYLES[key])
+    try:
+        checked_pack(pet, key)
+        image = thumbnail(pet, key)
+        if not visible_image(image):
+            raise ValueError("Empty costume thumbnail")
+    except RESOURCE_ERRORS:
+        if key != "original":
+            if previous_layers is None:
+                _rig._prepared.pop(STYLES[key], None)
+            else:
+                _rig._prepared[STYLES[key]] = previous_layers
+        raise
+    if state is not None and state == tuple(map(file_state, paths)):
+        pet._cards[key] = state, image
+    return image
+
+
 class Wardrobe(QDialog):
     def __init__(self, pet):
         super().__init__(pet)
@@ -215,10 +264,7 @@ class Wardrobe(QDialog):
             b.setFocusPolicy(Qt.StrongFocus)
             self.group.addButton(b, i)
             try:
-                checked_pack(pet, key)
-                image = thumbnail(pet, key)
-                if not visible_image(image):
-                    raise ValueError("Empty costume thumbnail")
+                image = card_image(pet, key)
                 b.setIcon(QIcon(QPixmap.fromImage(image)))
             except RESOURCE_ERRORS:
                 self.disable_costume(i)

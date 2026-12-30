@@ -42,9 +42,35 @@ def blank():
     a=QImage(313,313,fmt);a.fill(0);return a
 def painter(a):
     p=QPainter(a);p.setRenderHints(QPainter.Antialiasing|QPainter.SmoothPixmapTransform);return p
-@lru_cache(None)
-def layers(s):
-    atlas=QImage(str(root/f'{s}.png'))
+_prepared = {}
+
+
+def _atlas_state(path):
+    stat = path.stat()
+    return path, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def layers(s, *, atlas=None, state=None):
+    path = root / f'{s}.png'
+    current = _atlas_state(path)
+    if state is not None and current != state:
+        raise ValueError("Costume atlas changed during refresh")
+    if atlas is None:
+        if s in _prepared and _prepared[s][0] == current:
+            return _prepared[s][1]
+        atlas = QImage(str(path))
+        if _atlas_state(path) != current:
+            raise ValueError("Costume atlas changed during refresh")
+    built = _layers_from_image(s, atlas)
+    if _atlas_state(path) != current:
+        raise ValueError("Costume atlas changed during refresh")
+    _prepared[s] = current, built
+    return built
+
+
+def _layers_from_image(s, atlas):
+    if atlas.width() < 626 or atlas.height() < 313:
+        raise ValueError("Invalid costume atlas")
     im=atlas.copy(0,0,313,313).convertToFormat(fmt)
     closed=atlas.copy(313,0,313,313).convertToFormat(fmt)
     eyes,arms,ears,(tx,ty),colors,w=spec[s]
@@ -84,6 +110,8 @@ def layers(s):
         p.restore()
     p.end()
     return im,body,parts,closed
+
+layers.cache_clear = _prepared.clear
 
 def segment(p,s,a,b,r0,r1,fore):
     v=b-a; L=hypot(v.x(),v.y())
@@ -169,7 +197,9 @@ def limb(p,s,side,sh,el,wr,spread,angle,lag):
     p.setPen(pen('#ffeac1',1));p.drawLine(V(-r+1,-3),V(r-1,-3));p.restore()
 
 def rig(s,n,t,gaze=None,life=None):
-    im,body,parts,closed=layers(s)
+    # Preflight and wear refresh the atlas. Keep rendering the last valid
+    # layers if a resource disappears or fails verification mid-animation.
+    im,body,parts,closed = _prepared[s][1] if s in _prepared else layers(s)
     part_rects, closed_rect = _layer_rects(s)
     eyes,arms,ears,(tx,ty),colors,w=spec[s]
     phase=t*2*pi
