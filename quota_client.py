@@ -10,6 +10,9 @@ from quota_contract import QuotaState
 from quota_history import read_history, record_refresh
 
 
+MAX_STDOUT_BYTES = 1_048_576
+
+
 def usage_arguments(version):
     if version == "1.5.14":
         return ["--output-format", "json", "--print", "/usage"]
@@ -57,6 +60,9 @@ class QuotaClient(QObject):
         self.executable = executable
         self.allow_retry = False
         self.diagnostic = {}
+        self._closed = False
+        self._stdout = bytearray()
+        self._stdout_overflow = False
         self._stderr = bytearray()
         self.state = QuotaState()
         app_data = QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation)
@@ -81,6 +87,7 @@ class QuotaClient(QObject):
         self.process = QProcess(self)
         self.process.setWorkingDirectory(self.work.path())
         self.process.setStandardInputFile(QProcess.nullDevice())
+        self.process.readyReadStandardOutput.connect(self._drain_output)
         self.process.readyReadStandardError.connect(self._drain_error)
         self.process.finished.connect(self._finished)
         self.process.errorOccurred.connect(self._error)
@@ -106,7 +113,7 @@ class QuotaClient(QObject):
         self.refresh(allow_retry=next_index < len(self._retry_delays), _retry_index=next_index)
 
     def refresh(self, *, allow_retry=True, _retry_index=0):
-        if self.busy:
+        if self._closed or self.busy:
             return False
         self.retry.stop()
         self._retry_index = _retry_index
@@ -134,10 +141,14 @@ class QuotaClient(QObject):
 
     def _launch(self, stage, program, args):
         self._stderr.clear()
+        self._stdout.clear()
+        self._stdout_overflow = False
         self.stage = stage
         self.stage_started = time.monotonic()
         self.timed_out = False
         self.changed.emit()
+        if self._closed:
+            return
         self.deadline.setInterval(self._version_timeout_ms if stage == "version" else self._usage_timeout_ms)
         self.deadline.start()
         self.process.start(program, args)
@@ -150,6 +161,20 @@ class QuotaClient(QObject):
         else:
             self._launch("usage", self.executable, args)
 
+    def _drain_output(self):
+        # StandardOutput is the current QProcess read channel.
+        while self.busy and not self._stdout_overflow and self.process.bytesAvailable():
+            remaining = MAX_STDOUT_BYTES - len(self._stdout)
+            chunk = self.process.read(min(65536, remaining + 1))
+            if not chunk:
+                break
+            if len(chunk) > remaining:
+                self._stdout_overflow = True
+                if self.process.state() != QProcess.NotRunning:
+                    self.process.kill()
+                return
+            self._stdout.extend(chunk)
+
     def _drain_error(self):
         chunk = bytes(self.process.readAllStandardError())
         self._stderr.extend(chunk[:8192-len(self._stderr)])
@@ -159,18 +184,22 @@ class QuotaClient(QObject):
         self.process.kill()
 
     def _error(self, error):
-        if error == QProcess.FailedToStart and self.busy:
+        if not self._closed and error == QProcess.FailedToStart and self.busy:
             self._finish("unavailable", "start_failed")
 
     def _finished(self, code, exit_status):
-        stdout = bytes(self.process.readAllStandardOutput())
+        if self._closed or not self.busy:
+            return
+        self._drain_output()
+        stdout = bytes(self._stdout)
+        self._stdout.clear()
         self._drain_error()
         kind = _classify_output(bytes(self._stderr), stdout)
         self._stderr.clear()
-        if not self.busy:
-            return
         self.diagnostic["exit_code"] = code
-        if self.timed_out:
+        if self._stdout_overflow:
+            self._finish("unsupported_response")
+        elif self.timed_out:
             self._finish("timeout")
         elif exit_status != QProcess.NormalExit:
             self._finish("read_failed", "process_crashed")
@@ -247,6 +276,7 @@ class QuotaClient(QObject):
         self.changed.emit()
 
     def close(self):
+        self._closed = True
         self.retry.stop()
         self.periodic.stop()
         self.deadline.stop()
