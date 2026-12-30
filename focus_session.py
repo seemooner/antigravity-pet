@@ -1,11 +1,13 @@
-"""Opt-in, session-only countdown. No disk state, background thread or network."""
+"""Monotonic countdown and local focus history."""
+from datetime import datetime
 from math import ceil
-from time import monotonic
+from time import monotonic, time
 
 from PySide6.QtCore import QObject, QTimer, Qt
 
 from action_state import Phase
 from companion_personal import ReactionBubble
+from focus_store import FocusStore
 from star_card_style import menu_style
 
 
@@ -18,53 +20,76 @@ class Countdown:
         self.completed = 0
         self.focus_minutes = 0
         self.duration = 0
-        self.paired = False
+        self.break_minutes = 0
         self.last = None
+        self.generation = 0
 
-    def start(self, kind, minutes, paired=False):
+    @property
+    def paired(self):
+        return bool(self.break_minutes)
+
+    def start(self, kind, minutes, paired=False, *, now=None):
         valid = {"专注": (15, 25, 45), "休息": (5,)}
-        if self.kind or minutes not in valid.get(kind, ()) or (paired and kind != "专注"):
+        if (self.kind or type(kind) is not str or type(minutes) is not int
+                or minutes not in valid.get(kind, ()) or type(paired) is not bool
+                or (paired and kind != "专注")):
             return False
-        self.kind = kind
-        self.duration = minutes
-        self.paired = paired
-        self.deadline = self.clock() + minutes * 60
+        return self._begin(kind, minutes, 5 if paired else 0, self.clock() if now is None else now)
+
+    def start_custom(self, focus_minutes, break_minutes=0, *, now=None):
+        if (self.kind or type(focus_minutes) is not int or not 5 <= focus_minutes <= 120
+                or type(break_minutes) is not int or not 0 <= break_minutes <= 30):
+            return False
+        return self._begin("专注", focus_minutes, break_minutes, self.clock() if now is None else now)
+
+    def _begin(self, kind, minutes, rest, now):
+        self.generation += 1
+        self.kind, self.duration, self.break_minutes = kind, minutes, rest
+        self.deadline = now + minutes * 60
         self.last = None
         return True
 
-    def remaining(self):
-        return self.held if self.deadline is None else max(0, self.deadline - self.clock())
+    def remaining(self, now=None):
+        if self.deadline is None:
+            return self.held
+        return max(0, self.deadline - (self.clock() if now is None else now))
 
-    def toggle(self):
+    def toggle(self, now=None):
         if not self.kind:
             return
+        now = self.clock() if now is None else now
         if self.deadline is None:
-            self.deadline = self.clock() + self.held
+            self.deadline = now + self.held
             self.held = 0
-        elif (left := self.remaining()) > 0:
+        elif (left := self.remaining(now)) > 0:
             self.held = left
             self.deadline = None
 
     def cancel(self):
         self.deadline = self.kind = self.last = None
-        self.held = 0
-        self.duration = 0
-        self.paired = False
+        self.held = self.duration = self.break_minutes = 0
+
+    def settle(self, now, stop=False, wall=time):
+        if self.deadline is None or now < self.deadline:
+            return None
+        late = now - self.deadline
+        kind, minutes, rest = self.kind, self.duration, self.break_minutes
+        timely = late < 300
+        day = datetime.fromtimestamp(wall() - late).date() if timely and kind == "专注" else None
+        if day:
+            self.completed += 1
+            self.focus_minutes += minutes
+        self.cancel()
+        if not stop:
+            if rest and timely:
+                self._begin("休息", rest, 0, now)
+            else:
+                self.last = kind
+        return kind, timely, day, minutes
 
     def finish(self):
-        if self.deadline is None or self.remaining() > 0:
-            return None
-        kind = self.kind
-        start_break = self.paired and self.clock() - self.deadline < 300
-        if kind == "专注":
-            self.completed += 1
-            self.focus_minutes += self.duration
-        self.cancel()
-        if start_break:
-            self.start("休息", 5)
-        else:
-            self.last = kind
-        return kind
+        result = self.settle(self.clock())
+        return result[0] if result else None
 
     def status(self):
         if not self.kind:
@@ -81,15 +106,18 @@ class FocusSession(QObject):
         self.controls = controls
         self.pet = controls.pet
         self.state = Countdown()
+        self.wall = time
+        self.store = FocusStore(getattr(getattr(self.pet, "companion", None), "path", None))
+        self.closed = False
         self.alarm = QTimer(self)
         self.alarm.setSingleShot(True)
         self.alarm.setTimerType(Qt.PreciseTimer)
         self.alarm.timeout.connect(self.advance)
 
-    def schedule(self):
+    def schedule(self, now=None):
         self.alarm.stop()
         if self.state.deadline is not None:
-            self.alarm.start(max(1, ceil(self.state.remaining() * 1000)))
+            self.alarm.start(max(1, ceil(self.state.remaining(now) * 1000)))
         if self.controls.tray:
             title = self.pet.windowTitle()
             hint = self.state.status() if self.state.last else ""
@@ -97,37 +125,53 @@ class FocusSession(QObject):
                 hint = self.state.kind + ("中" if self.state.deadline is not None else "已暂停")
             self.controls.tray.setToolTip(title + (" · " + hint if hint else ""))
 
-    def advance(self):
-        deadline = self.state.deadline
-        finished = self.state.finish()
-        self.schedule()
-        if finished and self.state.clock() - deadline < 300:
-            self.notify(finished)
+        if hasattr(self.pet, "wake") and not self.closed:
+            self.pet.wake()
 
-    def command(self, command, *args):
-        if self.state.deadline is not None and self.state.remaining() == 0:
-            if command == self.state.cancel:
-                self.state.finish()
-                self.state.cancel()
-                self.schedule()
-                return
-            self.advance()
+    def advance(self):
+        self.command(None)
+
+    def command(self, command, *args, generation=None):
+        state = self.state
+        if self.closed or (generation is not None and generation != state.generation):
             return
-        command(*args)
-        self.schedule()
+        now = state.clock()
+        stop = command == state.cancel
+        result = state.settle(now, stop, self.wall)
+        if result:
+            kind, timely, day, minutes = result
+            if day:
+                self.store.record(day, minutes)
+                overview = getattr(self.controls, "companion", None)
+                if overview and overview.isVisible():
+                    overview.refresh_focus()
+            self.schedule(now)
+            if timely and not stop:
+                self.notify(kind)
+        elif command is not None:
+            if command == state.toggle:
+                state.toggle(now)
+            elif command in (state.start, state.start_custom):
+                command(*args, now=now)
+            else:
+                command(*args)
+            self.schedule(now)
+        elif not self.alarm.isActive() and state.deadline is not None:
+            self.schedule(now)
 
     def notify(self, kind):
         p = self.pet
         state = p.machine.update()
+        fullscreen = getattr(self.controls, "fullscreen_controller", None)
         if (p.closing or not p.isVisible() or p.dock or p.gesture is not None
-                or p.idle_policy.activity == "quiet" or self.controls.fullscreen_controller.yielded
+                or p.idle_policy.activity == "quiet" or getattr(fullscreen, "yielded", False)
                 or (state.phase != Phase.IDLE and state.animation_id != p.ambient_id)
                 or (p._quota_ui and p._quota_ui.detail.isVisible())
                 or (p.reaction_bubble and p.reaction_bubble.isVisible() and p.reaction_bubble.important)):
             return
         if kind == "专注":
             choices = ("stretch_rub", "stretch", "drink")
-            text = ("专注结束，休息 5 分钟吧。" if self.state.kind == "休息"
+            text = (f"专注结束，休息 {self.state.duration} 分钟吧。" if self.state.kind == "休息"
                     else "这轮专注结束啦，起来活动一下吧。")
         else:
             choices = ("wave_both", "wave")
@@ -153,6 +197,8 @@ class FocusSession(QObject):
         menu.setStyleSheet(menu_style(theme))
         status = menu.addAction("")
         status.setEnabled(False)
+        today = menu.addAction("")
+        today.setEnabled(False)
         count = menu.addAction("")
         count.setEnabled(False)
         menu.addSeparator()
@@ -162,14 +208,23 @@ class FocusSession(QObject):
                 lambda checked=False, k=kind, m=minutes: self.command(self.state.start, k, m)))
         presets.append(menu.addAction("专注 25 分钟 + 休息 5 分钟",
                                       lambda: self.command(self.state.start, "专注", 25, True)))
-        pause = menu.addAction("暂停", lambda: self.command(self.state.toggle))
-        cancel = menu.addAction("结束本轮", lambda: self.command(self.state.cancel))
+        pause = menu.addAction("暂停")
+        cancel = menu.addAction("结束本轮")
+        for action, command in ((pause, self.state.toggle), (cancel, self.state.cancel)):
+            action.triggered.connect(lambda checked=False, a=action, c=command:
+                                     self.command(c, generation=a.data()))
 
         def refresh():
-            if self.state.deadline is not None and self.state.remaining() == 0:
-                self.advance()
+            self.advance()
+            # A press begun on the focus menu must not finish a newly started break.
+            if menu.isVisible() and pause.data() != self.state.generation:
+                menu.close()
+                return
+            today.setText(self.store.summary()[0])
+            for action in (pause, cancel):
+                action.setData(self.state.generation)
             status.setText(self.state.status())
-            count.setText(f"本次专注 {self.state.completed} 轮 · {self.state.focus_minutes} 分钟")
+            count.setText(f"本次 {self.state.completed} 轮 · {self.state.focus_minutes} 分钟")
             active = bool(self.state.kind)
             for item in presets:
                 item.setVisible(not active)
@@ -186,5 +241,8 @@ class FocusSession(QObject):
         refresh()
 
     def close(self):
+        if self.closed:
+            return
+        self.closed = True
         self.alarm.stop()
         self.state.cancel()

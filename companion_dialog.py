@@ -130,10 +130,10 @@ class MilestoneMark(QWidget):
 
 
 class ResetConfirmDialog(QDialog):
-    def __init__(self, parent=None, theme="dark"):
+    def __init__(self, parent=None, theme="dark", *, focus=False):
         super().__init__(parent)
         self.theme = theme
-        self.setWindowTitle("确认重置陪伴记录")
+        self.setWindowTitle("清空专注记录" if focus else "确认重置陪伴记录")
         self.setModal(True)
         self.setFixedWidth(380)
         self.setStyleSheet(card_style(theme))
@@ -142,12 +142,14 @@ class ResetConfirmDialog(QDialog):
         layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
 
-        heading = QLabel("重置离线陪伴记录？")
+        heading = QLabel("清空全部专注记录？" if focus else "重置离线陪伴记录？")
         heading.setObjectName("cardTitle")
         layout.addWidget(heading)
 
         body = QLabel(
-            "将清空陪伴天数、当前阶段称呼、互动统计与纪念徽章，且无法恢复。"
+            "今日、累计和本次专注统计将清零，包括无法读取的记录。此操作无法恢复。"
+            if focus else
+            "不会清除专注记录。将清空陪伴天数、当前阶段称呼、互动统计与纪念徽章，且无法恢复。"
             "称呼、反馈设置、额度历史与闲聊配置不受影响。记忆与日记请在同名菜单单独清空。"
         )
         body.setObjectName("formLabel")
@@ -161,7 +163,7 @@ class ResetConfirmDialog(QDialog):
         self.cancel_btn = QPushButton("取消")
         self.cancel_btn.setObjectName("ghostButton")
         self.cancel_btn.setFocusPolicy(Qt.TabFocus)
-        self.cancel_btn.setAccessibleName("取消重置陪伴记录")
+        self.cancel_btn.setAccessibleName("取消清空专注记录" if focus else "取消重置陪伴记录")
         self.cancel_btn.setDefault(True)
         self.cancel_btn.setAutoDefault(True)
         self.cancel_btn.clicked.connect(self.reject)
@@ -170,7 +172,9 @@ class ResetConfirmDialog(QDialog):
         self.confirm_btn = QPushButton("确认重置")
         self.confirm_btn.setObjectName("stopButton")
         self.confirm_btn.setFocusPolicy(Qt.TabFocus)
-        self.confirm_btn.setAccessibleName("确认重置陪伴记录")
+        if focus:
+            self.confirm_btn.setText("确认清空")
+        self.confirm_btn.setAccessibleName("确认清空专注记录" if focus else "确认重置陪伴记录")
         self.confirm_btn.setAutoDefault(False)
         self.confirm_btn.clicked.connect(self.accept)
         footer.addWidget(self.confirm_btn)
@@ -264,6 +268,20 @@ class CompanionDialog(QDialog):
         self.interactions_value = self._stat_column(stats_row, "累计互动")
         self.first_met_value = self._stat_column(stats_row, "初遇日期")
         stage_layout.addLayout(stats_row)
+        self.focus_session = getattr(getattr(pet, "controls", None), "focus_session", None)
+        if self.focus_session:
+            focus_row = QHBoxLayout()
+            self.focus_stats = QLabel()
+            self.focus_stats.setObjectName("formLabel")
+            self.focus_stats.setWordWrap(True)
+            self.focus_stats.setMinimumWidth(0)
+            focus_row.addWidget(self.focus_stats, 1)
+            self.clear_focus = QPushButton("清空专注记录")
+            self.clear_focus.setObjectName("textLink")
+            self.clear_focus.setAutoDefault(False)
+            self.clear_focus.clicked.connect(self.confirm_focus_reset)
+            focus_row.addWidget(self.clear_focus)
+            stage_layout.addLayout(focus_row)
         root.addWidget(stage_card)
 
         # Milestones Card
@@ -417,6 +435,7 @@ class CompanionDialog(QDialog):
     def showEvent(self, event):
         super().showEvent(event)
         self.check_date()
+        self.refresh_focus()
         self.day_clock.start()
         self.refresh_mood()
         self.mood_clock.start()
@@ -436,6 +455,7 @@ class CompanionDialog(QDialog):
             self.refresh()
 
     def refresh(self, notice: str = "") -> None:
+        self.refresh_focus()
         store = self.pet.companion
         snap = store.snapshot
         prog = stage_progress(snap)
@@ -539,6 +559,23 @@ class CompanionDialog(QDialog):
             if dialog.exec() == QDialog.Accepted:
                 self.pet.dismiss_reaction()
                 self.refresh()
+        finally:
+            dialog.deleteLater()
+
+    def refresh_focus(self):
+        if self.focus_session:
+            self.focus_stats.setText("\n".join(filter(None, self.focus_session.store.summary())))
+
+    def confirm_focus_reset(self):
+        dialog = ResetConfirmDialog(self, self.theme, focus=True)
+        try:
+            if dialog.exec() == QDialog.Accepted:
+                if self.focus_session.store.reset():
+                    state = self.focus_session.state
+                    state.completed = state.focus_minutes = 0
+                    self.refresh("已清空专注记录")
+                else:
+                    self.refresh("清空失败，原记录未更改")
         finally:
             dialog.deleteLater()
 

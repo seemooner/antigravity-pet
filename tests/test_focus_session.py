@@ -5,6 +5,31 @@ from action_state import Phase
 
 
 class CountdownTest(unittest.TestCase):
+    def test_custom_limits_and_presets(self):
+        t = self.timer
+        for bad in (5., True, False, "15", None, -1, 4, 121):
+            self.assertFalse(t.start_custom(bad))
+        for bad in (True, False, 5., -1, 31, None):
+            self.assertFalse(t.start_custom(15, bad))
+        for bad in (15., True, 5, None):
+            self.assertFalse(t.start("专注", bad))
+        for focus, rest in ((5, 1), (120, 30), (7, 0)):
+            self.assertTrue(t.start_custom(focus, rest))
+            self.now += focus * 60 + 299
+            self.assertEqual(t.finish(), "专注")
+            self.assertEqual(t.remaining(), rest * 60)
+            t.cancel()
+            self.assertFalse(t.paired)
+
+    def test_scoring_cutoff(self):
+        for late in (299, 300, 301):
+            self.timer.start_custom(11, 2)
+            self.now += 660 + late
+            self.assertEqual(self.timer.finish(), "专注")
+            self.assertEqual(self.timer.kind, "休息" if late == 299 else None)
+            self.timer.cancel()
+        self.assertEqual((self.timer.completed, self.timer.focus_minutes), (1, 11))
+
     def test_delayed_alarm_still_gives_full_break(self):
         self.timer.start("专注", 25, True)
         self.now += 1799
@@ -12,13 +37,26 @@ class CountdownTest(unittest.TestCase):
         self.assertEqual(self.timer.remaining(), 300)
 
     def test_cancel_at_deadline_prevents_break(self):
-        session = Mock(state=self.timer)
+        session = Mock(state=self.timer, closed=False, wall=lambda: 1700000000)
         session.advance.side_effect = self.timer.finish
         self.timer.start("专注", 25, True)
         self.now += 1500
         FocusSession.command(session, self.timer.cancel)
         self.assertIsNone(self.timer.kind)
         session.schedule.assert_called_once()
+
+    def test_actual_rest_in_reminder(self):
+        pet = Mock(closing=False, dock=None, gesture=None, _quota_ui=None)
+        pet.machine.update.return_value.phase = Phase.IDLE
+        pet.pack.tracks = {}
+        pet.personal.names.owner = ""
+        pet.reaction_bubble.isVisible.return_value = False
+        session = Mock(pet=pet, state=self.timer)
+        session.controls.fullscreen_controller.yielded = False
+        self.timer.start_custom(5, 13)
+        self.now += 300
+        FocusSession.notify(session, self.timer.finish())
+        self.assertEqual(pet.reaction_bubble.present.call_args.args[0], "专注结束，休息 13 分钟吧。")
 
     def test_regular_bubble_does_not_block_reminder(self):
         pet = Mock(closing=False, dock=None, gesture=None, _quota_ui=None)
@@ -112,4 +150,4 @@ class CountdownTest(unittest.TestCase):
         self.now += 1801
         self.assertEqual(t.finish(), "专注")
         self.assertIsNone(t.kind)
-        self.assertEqual(t.focus_minutes, 40)
+        self.assertEqual(t.focus_minutes, 15)
