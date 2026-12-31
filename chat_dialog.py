@@ -10,10 +10,10 @@ from PySide6.QtWidgets import (
     QPushButton, QTextEdit, QVBoxLayout,
 )
 
+from chat_stream import ChatStream, LIMIT, parse_json_answer
 from star_card_style import PALETTES, TOKENS, card_style
 
 PROMPT = "你是 Gemini，一位陪伴用户的猫娘桌面伙伴。用用户的语言自然简短地闲聊。不要声称能看到桌面、执行任务或读取额度。"
-LIMIT = 1_048_576
 
 
 def endpoint(text):
@@ -32,10 +32,10 @@ def endpoint(text):
 
 
 def answer(raw):
-    text = json.loads(raw)["choices"][0]["message"]["content"]
-    if not isinstance(text, str) or not text.strip():
+    text, _ = parse_json_answer(raw)
+    if not text:
         raise ValueError
-    return text.strip()[:8000]
+    return text
 
 
 class ChatDialog(QDialog):
@@ -49,9 +49,10 @@ class ChatDialog(QDialog):
         self.reply = None
         self.history = []
         self._status_warn = False
-        self.timeout = QTimer(self)
-        self.timeout.setSingleShot(True)
-        self.timeout.timeout.connect(lambda: self.stop("等待超时，可重新发送"))
+        self._generation = 0
+        self._stream = None
+        self._timers = ()
+        self._init_timers()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 18, 20, 16)
@@ -205,12 +206,16 @@ class ChatDialog(QDialog):
         self._update_conn_toggle_text(self.conn_panel.isVisible())
 
     def render_transcript(self):
-        if not self.history:
+        messages = self.history
+        if self._stream and self._stream.text:
+            messages = [*messages, dict(role="user", content=self.input.text().strip()),
+                        dict(role="assistant", content=self._stream.text)]
+        if not messages:
             self.transcript.clear()
             return
         _, _, _, ink, muted, violet, *_ = PALETTES[self._theme]
         blocks = []
-        for msg in self.history:
+        for msg in messages:
             safe = html.escape(msg["content"]).replace("\n", "<br>")
             mine = msg["role"] == "user"
             align, speaker, accent = ("right", "我", muted) if mine else ("left", "Gemini", violet)
@@ -293,56 +298,102 @@ class ChatDialog(QDialog):
             *self.history[-12:],
             {"role": "user", "content": text},
         ]
-        payload = json.dumps(dict(model=model, messages=messages, stream=False)).encode()
+        payload = json.dumps(dict(model=model, messages=messages, stream=True)).encode()
         self.retry.hide()
         self.busy(True)
-        self._set_status("正在等待回复…")
+        self._set_status("正在思考…")
+        self._generation += 1
+        generation = self._generation
+        self._stream = ChatStream()
+        self._init_timers()
+        self.total_timeout.start()
+        self.timeout.start()
         reply = self.reply = self.network.post(request, payload)
         reply.setReadBufferSize(LIMIT + 1)
-        reply.readyRead.connect(lambda: self.check_size(reply))
-        reply.finished.connect(lambda: self.finish(reply, text))
-        self.timeout.start(45000)
+        reply.readyRead.connect(lambda: self.check_size(reply, generation))
+        reply.finished.connect(lambda: self.finish(reply, text, generation))
 
-    def check_size(self, reply):
-        if self.reply is reply and reply.bytesAvailable() > LIMIT:
-            self.stop("回复过长，已停止接收。")
+    def _init_timers(self):
+        for timer in self._timers:
+            timer.deleteLater()
+        generation = self._generation
+
+        def timer_for(interval, callback):
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.setTimerType(Qt.PreciseTimer)
+            timer.setInterval(interval)
+            timer.timeout.connect(lambda: generation == self._generation and callback())
+            return timer
+
+        self.timeout = timer_for(45000, lambda: self.stop("等待超时，可重新发送"))
+        self.total_timeout = timer_for(120000, lambda: self.stop("回复总时限已到，可重新发送"))
+        self._render_timer = timer_for(40, self.render_transcript)
+        self._timers = self.timeout, self.total_timeout, self._render_timer
+
+    def _detach(self, abort):
+        reply, self.reply = self.reply, None
+        self._generation += 1
+        for timer in self._timers:
+            timer.stop()
+        self._stream = None
+        if abort and hasattr(reply, "abort"):
+            reply.abort()
+        reply.deleteLater()
+        self.busy(False)
 
     def stop(self, reason):
-        reply, self.reply = self.reply, None
-        self.timeout.stop()
-        if reply is not None:
-            reply.abort()
-            reply.deleteLater()
-            self.busy(False)
-            show_retry = bool(reason and self.input.text().strip())
-            self.retry.setVisible(show_retry)
-            self._set_status(reason, warn=show_retry)
+        if self.reply is None:
+            return
+        self._detach(True)
+        self.render_transcript()
+        show_retry = bool(reason and self.input.text().strip())
+        self.retry.setVisible(show_retry)
+        self._set_status(reason, warn=show_retry)
 
-    def finish(self, reply, text):
-        if self.reply is not reply:
+    def check_size(self, reply, generation=None):
+        self._consume(reply, self.input.text().strip(),
+                      self._generation if generation is None else generation)
+
+    def finish(self, reply, text, generation=None):
+        self._consume(reply, text, self._generation if generation is None else generation, final=True)
+
+    def _consume(self, reply, text, generation, final=False):
+        if self.reply is not reply or generation != self._generation or reply is None:
             return
-        self.reply = None
-        self.timeout.stop()
-        self.busy(False)
-        self.input.setFocus()
         code = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute)
-        reply.deleteLater()
-        if code != 200 or reply.error() != QNetworkReply.NoError or reply.bytesAvailable() > LIMIT:
-            msg = (
-                f"请求失败（HTTP {code}），请检查服务配置" if code
-                else "连接失败，请检查网络和服务地址"
-            )
-            show_retry = bool(self.input.text().strip())
-            self.retry.setVisible(show_retry)
-            self._set_status(msg, warn=show_retry)
+        if code not in (None, 200):
+            self.stop(f"请求失败（HTTP {code}），请检查服务配置")
             return
+        if reply.error() != QNetworkReply.NoError or (final and code is None):
+            self.stop("连接失败，请检查网络和服务地址")
+            return
+        if self._stream is None:
+            self._stream = ChatStream()
+        stream = self._stream
+        chunk = bytes(reply.readAll())
+        if chunk:
+            self.timeout.start()
+        media = reply.header(QNetworkRequest.ContentTypeHeader) if hasattr(reply, "header") else ""
+        before = len(stream.text)
         try:
-            response = answer(bytes(reply.readAll()))
-        except (ValueError, KeyError, IndexError, TypeError, RecursionError):
-            show_retry = bool(self.input.text().strip())
-            self.retry.setVisible(show_retry)
-            self._set_status("没有收到有效文字回复，请检查服务协议", warn=show_retry)
+            stream.feed(chunk, media or "", pending=code is None)
+            if not stream.overflow and not final and not stream.done:
+                if len(stream.text) > before:
+                    if not before:
+                        self._set_status("正在回复…")
+                    if not self._render_timer.isActive():
+                        self._render_timer.start()
+                return
+            response = stream.finish()
+        except (ValueError, RecursionError):
+            self.stop("没有收到有效文字回复，请检查服务协议")
             return
+        if stream.overflow:
+            self.stop("回复过长，已停止接收。")
+            return
+        self._detach(not final)
+        self.input.setFocus()
         self.history.extend([dict(role="user", content=text), dict(role="assistant", content=response)])
         self.history = self.history[-12:]
         self.render_transcript()
