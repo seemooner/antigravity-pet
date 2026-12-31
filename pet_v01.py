@@ -54,7 +54,7 @@ INTERACTIONS = {
 
 class Pet(QWidget):
     def __init__(self, pack, trace=None, entries=None, *, live_quota=False, history_path=None,
-                 preferences=None, companion_path=None, persist_position=True):
+                 preferences=None, companion_path=None, persist_position=True, allow_hotkeys=False):
         super().__init__(None, Qt.FramelessWindowHint | Qt.Window | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle(TITLE)
@@ -177,7 +177,7 @@ class Pet(QWidget):
             self.buffer.get(0)
         if preferences:
             self.controls = DesktopControls(self, preferences)
-            self.controls.start()
+            self.controls.start(allow_hotkeys=allow_hotkeys)
 
     @property
     def quota_ui(self):
@@ -1579,6 +1579,8 @@ def main():
     app.aboutToQuit.connect(lambda: journal.emit("about_to_quit"))
     widget = Pet(pack, args.trace, entries, live_quota=not (args.demo_quota or args.playback_report),
                  history_path=args.quota_history, preferences=Preferences(args.preferences),
+                 allow_hotkeys=not (args.startup_report or args.playback_report
+                                    or args.wardrobe_report or args.wardrobe_trial),
                  persist_position=not (args.startup_report or args.playback_report
                                        or args.wardrobe_report or args.wardrobe_trial))
     if args.wardrobe_trial:

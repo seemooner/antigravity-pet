@@ -2,6 +2,7 @@
 from dataclasses import asdict, dataclass, replace
 import json
 
+from global_hotkeys import DEFAULTS, normalize
 from quick_actions import MOUSE_ACTIONS
 
 from chat_presets import decode_presets, encode_presets
@@ -72,12 +73,31 @@ class Preferences:
         for name in ("double_click", "middle_click"):
             action = self.store.value("interaction/" + name, "", type=str)
             setattr(self, name, action if action in MOUSE_ACTIONS else "none")
+        self.hotkeys_enabled = False
+        self.hotkeys = DEFAULTS.copy()
+        try:
+            state = json.loads(self.store.value("hotkeys/state", ""))
+            if isinstance(state, dict) and type(state.get("enabled")) is bool:
+                self.hotkeys = normalize(state.get("bindings"))
+                self.hotkeys_enabled = state["enabled"]
+        except (ValueError, TypeError, RecursionError):
+            pass
         self.chat_presets = decode_presets(self.store.value("chat/presets", "[]"))
         self.quota_alerts = self.bool_value("quota/alerts", False)
         try:
             self.placement = Placement(**json.loads(self.store.value("placement/state", "")))
         except (ValueError, TypeError, RecursionError):
             self.placement = None
+
+    def save_hotkeys(self, enabled, bindings):
+        bindings = normalize(bindings)
+        if (enabled, bindings) == (self.hotkeys_enabled, self.hotkeys):
+            return True
+        raw = json.dumps({"enabled": enabled, "bindings": bindings})
+        if not self._save_key("hotkeys/state", raw):
+            return False
+        self.hotkeys_enabled, self.hotkeys = enabled, bindings
+        return True
 
     def save_interaction(self, name, action):
         if name not in ("double_click", "middle_click") or action not in MOUSE_ACTIONS:
@@ -133,8 +153,9 @@ class Preferences:
         value = self.store.value(key, default)
         return {"true": True, "false": False, "1": True, "0": False}.get(str(value).lower(), default)
 
-    def save(self, options):
-        for key, value in (
+    @staticmethod
+    def _option_items(options):
+        return (
             ("appearance/theme", options.theme), ("desktop/always_on_top", options.always_on_top),
             ("desktop/random_peek", options.random_peek), ("quota/refresh_minutes", options.refresh_minutes),
             ("system/start_hidden", options.start_hidden), ("quota/group", options.quota_group),
@@ -144,7 +165,27 @@ class Preferences:
             ("desktop/fullscreen_yield", options.fullscreen_yield),
             ("character/follow_cursor", options.follow_cursor),
             ("care/greetings", options.greetings), ("care/minutes", options.care_minutes),
-        ):
+        )
+
+    def settings_snapshot(self):
+        keys = [key for key, _ in self._option_items(self.options)]
+        keys.extend(("hotkeys/state", "interaction/double_click", "interaction/middle_click"))
+        values = {k: (self.store.contains(k), self.store.value(k)) for k in keys}
+        return values, self.options, self.hotkeys_enabled, self.hotkeys, self.double_click, self.middle_click
+
+    def restore_settings(self, snapshot):
+        values, self.options, self.hotkeys_enabled, self.hotkeys, self.double_click, self.middle_click = snapshot
+        self.store = QSettings(str(self.path), QSettings.IniFormat)
+        for key, (exists, value) in values.items():
+            if exists:
+                self.store.setValue(key, value)
+            else:
+                self.store.remove(key)
+        self.store.sync()
+        return self.store.status() == QSettings.NoError
+
+    def save(self, options):
+        for key, value in self._option_items(options):
             self.store.setValue(key, value)
         self.store.sync()
         if self.store.status() != QSettings.NoError:

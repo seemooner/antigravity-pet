@@ -4,12 +4,12 @@ import json
 from pathlib import Path
 import subprocess
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QEvent
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QApplication, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
     QHBoxLayout, QLabel, QMenu, QPushButton, QSizePolicy, QSystemTrayIcon,
-    QTabWidget, QVBoxLayout, QWidget,
+    QScrollArea, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from action_state import Action
@@ -20,6 +20,7 @@ from legacy_history_import import import_bailong_history, preview_bailong_histor
 import login_start
 import placement
 import quick_actions
+import global_hotkeys as hotkeys
 from pet_preferences import ACTIVITY_LEVELS, PET_SIZES, REFRESH_MINUTES
 from preferences_import import adapt_legacy_settings, preview_preferences
 from quota_history import read_history
@@ -51,6 +52,78 @@ def _form_label(text):
     label = QLabel(text)
     label.setObjectName("formLabel")
     return label
+
+
+def _scroll(page):
+    area = QScrollArea()
+    area.setFrameShape(QFrame.NoFrame)
+    area.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+    area.setWidgetResizable(True)
+    area.setWidget(page)
+    page.setAutoFillBackground(False)
+    return area
+
+
+class HotkeyEdit(QPushButton):
+    def __init__(self, dialog, name):
+        super().__init__()
+        self.dialog = dialog
+        self.setAccessibleName("录制" + hotkeys.LABELS[name])
+        self.setAutoDefault(False)
+        self.combo = ""
+        self.clicked.connect(self.begin)
+
+    def begin(self):
+        self.setFocus()
+        self.dialog.set_recorder(self)
+        self.setText("请按组合键，Esc 退出")
+
+    def set_combo(self, combo):
+        self.combo = combo
+        self.setText(combo or "未设置")
+
+    def focusOutEvent(self, event):
+        if self.dialog.recorder is self:
+            self.dialog.set_recorder(None)
+        super().focusOutEvent(event)
+
+    def event(self, event):
+        if (event.type() == QEvent.ShortcutOverride and self.dialog.recorder is self
+                and event.key() not in (Qt.Key_Tab, Qt.Key_Backtab)):
+            event.accept()
+            return True
+        return super().event(event)
+
+    def keyPressEvent(self, event):
+        key = event.key()
+        if key in (Qt.Key_Tab, Qt.Key_Backtab):
+            return super().keyPressEvent(event)
+        if self.dialog.recorder is not self:
+            if key in (Qt.Key_Enter, Qt.Key_Return, Qt.Key_Space):
+                if not event.isAutoRepeat():
+                    self.begin()
+                return
+            return super().keyPressEvent(event)
+        event.accept()
+        if event.isAutoRepeat() or key in (Qt.Key_Control, Qt.Key_Shift, Qt.Key_Alt):
+            return
+        if key == Qt.Key_Escape:
+            self.dialog.set_recorder(None)
+            return
+        mods = event.modifiers()
+        names = [name for flag, name in ((Qt.ControlModifier, "Ctrl"), (Qt.AltModifier, "Alt"),
+                                        (Qt.ShiftModifier, "Shift")) if mods & flag]
+        main = "Space" if key == Qt.Key_Space else ""
+        if Qt.Key_F1 <= key <= Qt.Key_F11:
+            main = f"F{key - Qt.Key_F1 + 1}"
+        elif Qt.Key_A <= key <= Qt.Key_Z or Qt.Key_0 <= key <= Qt.Key_9:
+            main = chr(key)
+        if (not main or len(names) < 2
+                or mods & ~(Qt.ControlModifier | Qt.AltModifier | Qt.ShiftModifier)):
+            self.setText("请按两个以上修饰键 + 主键")
+            return
+        self.set_combo("+".join(names + [main]))
+        self.dialog.set_recorder(None)
 
 
 class SettingsDialog(QDialog):
@@ -97,7 +170,15 @@ class SettingsDialog(QDialog):
         self.autostart_hint = _hint()
         self.hidden = StyledCheckBox("启动时隐藏角色到托盘")
 
+        self.recorder = None
+        self.enable_keys = StyledCheckBox("启用全局热键")
+        self.edits = {name: HotkeyEdit(self, name) for name in hotkeys.LABELS}
+        self.key_status = _hint()
+        self.retry_keys = QPushButton("重试注册")
+        self.retry_keys.setAutoDefault(False)
+        self.retry_keys.clicked.connect(self.retry_hotkeys)
         self._themed_controls = (
+            self.enable_keys,
             self.double_click, self.middle_click, self.pet_size, self.activity, self.theme, self.refresh,
             self.top, self.peek, self.follow_cursor, self.fullscreen_yield, self.autostart, self.hidden,
         )
@@ -115,9 +196,9 @@ class SettingsDialog(QDialog):
 
         self.tabs = QTabWidget()
         self.tabs.setDocumentMode(False)
-        self.tabs.addTab(self._build_appearance_tab(), "外观与行为")
-        self.tabs.addTab(self._build_system_tab(), "系统")
-        self.tabs.addTab(self._build_migration_tab(), "数据迁移")
+        self.tabs.addTab(_scroll(self._build_appearance_tab()), "外观与行为")
+        self.tabs.addTab(_scroll(self._build_system_tab()), "系统")
+        self.tabs.addTab(_scroll(self._build_migration_tab()), "数据迁移")
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         # Keep standard Save/Cancel roles for compatibility while matching Quota card [ghost][primary] bottom-right.
@@ -159,8 +240,12 @@ class SettingsDialog(QDialog):
         layout.setSpacing(12)
         layout.addLayout(header)
         layout.addWidget(self.tabs, 1)
-        layout.addWidget(self.error)
+        self.errors = _scroll(self.error)
+        self.errors.setMaximumHeight(74)
+        self.errors.hide()
+        layout.addWidget(self.errors)
         layout.addLayout(footer)
+        self.resize(520, min(670, self.screen().availableGeometry().height() - 64))
 
         if controls.preferences:
             self.set_theme(controls.preferences.options.theme)
@@ -226,6 +311,24 @@ class SettingsDialog(QDialog):
         toggles.addSpacing(4)
         toggles.addWidget(self.hidden)
         layout.addLayout(toggles)
+        layout.addWidget(_divider())
+        layout.addWidget(self.enable_keys)
+        layout.addWidget(_hint("点击录制，使用 Ctrl、Alt、Shift 中至少两个，加字母、数字、F1–F11 或空格。"))
+        keys = QFormLayout()
+        for name, edit in self.edits.items():
+            row = QHBoxLayout()
+            row.addWidget(edit, 1)
+            clear = QPushButton("清除")
+            clear.setAccessibleName("清除" + hotkeys.LABELS[name])
+            clear.setAutoDefault(False)
+            clear.clicked.connect(lambda checked=False, field=edit: field.set_combo(""))
+            row.addWidget(clear)
+            keys.addRow(_form_label(hotkeys.LABELS[name]), row)
+        layout.addLayout(keys)
+        status_row = QHBoxLayout()
+        status_row.addWidget(self.key_status, 1)
+        status_row.addWidget(self.retry_keys, 0, Qt.AlignTop)
+        layout.addLayout(status_row)
         layout.addStretch(1)
         return page
 
@@ -278,9 +381,57 @@ class SettingsDialog(QDialog):
     def set_error(self, text):
         self.error.setText(text)
         self.error.setVisible(bool(text))
+        self.errors.setVisible(bool(text))
+        self.errors.verticalScrollBar().setValue(0)
+
+    def update_status(self):
+        manager = self.controls.hotkeys
+        if not manager:
+            self.key_status.setText("当前实例未启用热键服务")
+            self.retry_keys.setEnabled(False)
+            return
+        prefs = self.controls.preferences
+        saved = {n: c for n, c in prefs.hotkeys.items() if prefs.hotkeys_enabled and c}
+        self.retry_keys.setEnabled(not manager.recording and (bool(manager.conflicts) or manager.active != saved))
+        lines = [f"{hotkeys.LABELS[n]} · {v}" for n, v in manager.active.items()]
+        lines += [f"{hotkeys.LABELS[n]} · {v}" for n, v in manager.conflicts.items()]
+        self.key_status.setText("实际生效及冲突\n" + "\n".join(lines) if lines else "当前无生效热键")
+
+    def retry_hotkeys(self):
+        manager = self.controls.hotkeys
+        if not manager:
+            return
+        self.set_recorder(None)
+        prefs = self.controls.preferences
+        error = manager.apply(prefs.hotkeys_enabled, prefs.hotkeys, startup=True)
+        self.update_status()
+        self.set_error(error)
+
+    def set_recorder(self, edit):
+        if self.recorder is edit:
+            return
+        if self.recorder:
+            self.recorder.set_combo(self.recorder.combo)
+        self.recorder = edit
+        manager = self.controls.hotkeys
+        if manager:
+            error = manager.record(edit is not None)
+            if error:
+                self.set_error(error)
+        self.update_status()
+
+    def hideEvent(self, event):
+        self.set_recorder(None)
+        super().hideEvent(event)
 
     def open_current(self):
-        options = self.controls.preferences.options
+        self.set_recorder(None)
+        prefs = self.controls.preferences
+        self.enable_keys.setChecked(prefs.hotkeys_enabled)
+        for name, edit in self.edits.items():
+            edit.set_combo(prefs.hotkeys[name])
+        self.update_status()
+        options = prefs.options
         self.set_theme(options.theme)
         self.pet_size.setCurrentIndex(max(0, self.pet_size.findData(options.pet_size)))
         self.activity.setCurrentIndex(max(0, self.activity.findData(options.activity)))
@@ -334,21 +485,62 @@ class SettingsDialog(QDialog):
         if any(action not in quick_actions.MOUSE_ACTIONS for action in pending.values()):
             self.set_error("无效的鼠标动作")
             return
-        old_options = prefs.options
-        previous = {name: getattr(prefs, name) for name in pending}
+        self.set_recorder(None)
+        try:
+            bindings = hotkeys.normalize({n: e.combo for n, e in self.edits.items()})
+        except ValueError as error:
+            self.set_error(str(error))
+            return
+        enabled = self.enable_keys.isChecked()
+        manager = self.controls.hotkeys
+        desired = {n: c for n, c in bindings.items() if enabled and c}
+        changing = (enabled, bindings) != (prefs.hotkeys_enabled, prefs.hotkeys)
+        snapshot = prefs.settings_snapshot()
+        if manager and (changing or bool(manager.conflicts) or manager.active != desired):
+            original = manager.snapshot()
+            error = manager.apply(enabled, bindings)
+            self.update_status()
+            if error:
+                self.set_error(error)
+                return
+        else:
+            original = None
+
+        previous_login = None
         try:
             for name, action in pending.items():
                 if not prefs.save_interaction(name, action):
                     raise OSError("无法保存鼠标动作")
+            if not prefs.save_hotkeys(enabled, bindings):
+                raise OSError("无法保存热键")
             if not prefs.save(options):
                 raise OSError("无法保存设置")
-            if self.installed and self.autostart.isChecked() != login_start.enabled(self.installed):
-                login_start.configure(self.installed, self.autostart.isChecked())
+            if self.installed:
+                current = login_start.enabled(self.installed)
+                if current != self.autostart.isChecked():
+                    previous_login = current
+                    login_start.configure(self.installed, not current)
         except (OSError, subprocess.SubprocessError) as error:
-            failed = [name for name, action in previous.items() if not prefs.save_interaction(name, action)]
-            if prefs.options != old_options and not prefs.save(old_options):
-                failed.append("常规设置")
-            self.set_error(str(error) + (" 恢复失败 " + ", ".join(failed) if failed else ""))
+            failures = []
+            if previous_login is not None:
+                try:
+                    if login_start.enabled(self.installed) != previous_login:
+                        login_start.configure(self.installed, previous_login)
+                except (OSError, subprocess.SubprocessError):
+                    failures.append("登录启动项")
+            try:
+                restored = prefs.restore_settings(snapshot)
+            except OSError:
+                restored = False
+            if not restored:
+                failures.append("设置文件")
+            if original:
+                failed = manager.restore(original)
+                if failed:
+                    failures.append(failed)
+            self.update_status()
+            message = "无法更新登录启动项" if self.installed and isinstance(error, subprocess.SubprocessError) else str(error)
+            self.set_error((message or "无法保存设置") + ("。恢复失败 " + "，".join(failures) if failures else ""))
             return
         self.controls.apply_options()
         self.accept()
@@ -536,6 +728,7 @@ class DesktopControls:
         self.menu = None
         self._settings = None
         self._wardrobe_open = False
+        self.hotkeys = None
         self.book = None
         self.companion = None
         self.chat = None
@@ -572,10 +765,41 @@ class DesktopControls:
             self._settings = SettingsDialog(self)
         return self._settings
 
-    def start(self):
+    def start(self, *, allow_hotkeys=False):
         if self.tray:
             self.refresh_menu()
             self.tray.show()
+        if allow_hotkeys and self.hotkeys is None:
+            self.hotkeys = hotkeys.HotkeyManager(self)
+            try:
+                self.hotkeys.apply(self.preferences.hotkeys_enabled, self.preferences.hotkeys, startup=True)
+                QApplication.instance().aboutToQuit.connect(self.hotkeys.close)
+            except Exception:
+                self.hotkeys.close()
+                raise
+
+    def trigger_hotkey(self, name):
+        pet = self.pet
+        if self.fullscreen_controller.yielded:
+            if name == "focus_toggle":
+                self.trigger_quick_action(name)
+            return
+        if not pet.isVisible() and name not in ("find_pet", "toggle_visibility"):
+            return
+        if pet.isMinimized():
+            pet.showNormal()
+            if name == "toggle_visibility":
+                self.reveal()
+                return
+        if name == "toggle_visibility":
+            if self.tray is not None or not pet.isVisible():
+                self.toggle_visibility()
+        elif name == "find_pet":
+            self.find_pet()
+        elif name == "open_chat":
+            self.open_chat()
+        elif name == "focus_toggle":
+            self.trigger_quick_action(name)
 
     def refresh_menu(self):
         # QMenu.clear() drops the actions, but nested menus remain children.
@@ -880,6 +1104,8 @@ class DesktopControls:
                 self.reveal()
 
     def close(self):
+        if self.hotkeys:
+            self.hotkeys.close()
         self.cancel_restore()
         self.fullscreen_timer.stop()
         self.focus_session.close()
