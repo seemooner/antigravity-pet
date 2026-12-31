@@ -250,6 +250,22 @@ class UiFoundationWidgetTests(unittest.TestCase):
             finally:
                 pet.close()
 
+    def test_pet_hides_taskbar_button_with_tool_flag(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pack_dir = root / "pack"
+            _make_pack(pack_dir)
+            prefs = Preferences(root / "settings.ini")
+            pet = Pet(MotionPack(pack_dir), preferences=prefs)
+            try:
+                self.assertEqual(pet.windowFlags() & Qt.WindowType_Mask, Qt.Tool)
+                self.assertTrue(bool(pet.windowFlags() & Qt.FramelessWindowHint))
+                self.assertTrue(pet.testAttribute(Qt.WA_QuitOnClose))
+                pet.setWindowFlag(Qt.WindowStaysOnTopHint, False)
+                self.assertEqual(pet.windowFlags() & Qt.WindowType_Mask, Qt.Tool)
+            finally:
+                pet.close()
+
 
 if __name__ == "__main__":
     unittest.main()

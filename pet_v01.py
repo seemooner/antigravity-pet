@@ -55,8 +55,9 @@ INTERACTIONS = {
 class Pet(QWidget):
     def __init__(self, pack, trace=None, entries=None, *, live_quota=False, history_path=None,
                  preferences=None, companion_path=None, persist_position=True, allow_hotkeys=False):
-        super().__init__(None, Qt.FramelessWindowHint | Qt.Window | Qt.WindowStaysOnTopHint)
+        super().__init__(None, Qt.FramelessWindowHint | Qt.Tool | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_QuitOnClose, True)
         self.setWindowTitle(TITLE)
         self.setFixedSize(256, 256)
         self.setFocusPolicy(Qt.StrongFocus)
