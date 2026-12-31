@@ -1,13 +1,13 @@
 <p align="center"><img src="branding/antigravity.svg" width="104" alt="Antigravity Pet"></p>
 <h1 align="center">Antigravity Pet</h1>
-<p align="center">Windows 桌面伙伴 · 2.4.0 · x64</p>
+<p align="center">Windows 桌面伙伴 · 2.5.0 · x64</p>
 
 把猫娘拖到屏幕边缘，她会贴边停靠。右键打开星穹衣橱，可以在虹彩气球、黑钻 Carbon、紫电工坊、星穹礼服和晴空汽水之间切换。动画、换装和专注计时可离线使用。额度统计依赖本机 AG CLI，聊天需要单独配置服务。
 
 ## 安装与回退
 
 1. 先从托盘退出旧版。若曾手工设置旧版登录启动，请先停用它，避免两个入口同时启动。
-2. 运行本地构建的 `AntigravityPet-2.4.0-Setup-x64.exe`，按需选择桌面快捷方式和登录启动。安装器仅面向当前 Windows 用户，未做数字签名。
+2. 运行本地构建的 `AntigravityPet-2.5.0-Setup-x64.exe`，按需选择桌面快捷方式和登录启动。安装器仅面向当前 Windows 用户，未做数字签名。
 3. 在开始菜单中打开 **Antigravity Pet**。也可以在应用设置中更改登录启动选项。
 
 程序位于 `%LOCALAPPDATA%\Programs\AntigravityPet`。卸载前请退出托盘程序，再从 Windows「已安装的应用」中卸载。卸载会保留 `%LOCALAPPDATA%\AntigravityPet` 中的用户设置和历史。若曾保留旧版，可在退出新版本后从原目录启动旧版。
@@ -35,7 +35,7 @@ py -3.13 -m venv .venv
 
 构建前按顺序选择显式 `--iscc` 路径、仓库内 `out/toolchain/inno-6.7.3/ISCC.exe`、PATH 中的 ISCC.exe（仅绝对目录，排除当前目录）。脚本对选定的绝对路径执行 Authenticode 验签，要求状态为 Valid 且匹配 Pyrsys B.V. 的固定证书指纹。显式路径无效、验签失败或异常均终止构建。证书轮换时需独立核实新指纹并更新脚本。
 
-安装包和自检报告写入 `out/release-2.4.0`。修改 [图标源文件](branding/antigravity.svg) 后运行 `.\.venv\Scripts\python.exe tools/build_icon.py` 更新多尺寸 ICO。此前的候选版构建脚本仅作历史记录。
+安装包和自检报告写入 `out/release-2.5.0`。修改 [图标源文件](branding/antigravity.svg) 后运行 `.\.venv\Scripts\python.exe tools/build_icon.py` 更新多尺寸 ICO。此前的候选版构建脚本仅作历史记录。
 
 ## 署名与使用范围
 
