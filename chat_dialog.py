@@ -1,34 +1,19 @@
 """Explicit, session-only Chat Completions client. No AG credentials or tools."""
 import html
 import json
-from urllib.parse import urlsplit
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PySide6.QtWidgets import (
-    QDialog, QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit,
+    QDialog, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QPushButton, QTextEdit, QVBoxLayout,
 )
 
 from chat_stream import ChatStream, LIMIT, parse_json_answer
-from star_card_style import PALETTES, TOKENS, card_style
+from chat_presets import ChatPreset, endpoint, service_id, service_url, upsert
+from star_card_style import PALETTES, TOKENS, StyledComboBox, card_style
 
 PROMPT = "你是 Gemini，一位陪伴用户的猫娘桌面伙伴。用用户的语言自然简短地闲聊。不要声称能看到桌面、执行任务或读取额度。"
-
-
-def endpoint(text):
-    value = text.strip().rstrip("/")
-    if any(c.isspace() or c in "\\?#@" for c in value):
-        raise ValueError
-    parts = urlsplit(value)
-    if not parts.hostname or parts.port == 0:
-        raise ValueError
-    local = parts.hostname in ("localhost", "127.0.0.1", "::1")
-    if parts.scheme != "https" and not (parts.scheme == "http" and local):
-        raise ValueError
-    if parts.path.endswith(("/responses", "/messages", "/models")):
-        raise ValueError
-    return value if value.endswith("/chat/completions") else value + "/chat/completions"
 
 
 def answer(raw):
@@ -84,6 +69,11 @@ class ChatDialog(QDialog):
         conn_layout = QVBoxLayout(self.conn_panel)
         conn_layout.setContentsMargins(14, 12, 14, 12)
         conn_layout.setSpacing(8)
+        self._name_dialog = None
+        self._name_generation = 0
+        self.preset_box = None
+        if hasattr(pet.preferences, "chat_presets") and callable(getattr(pet.preferences, "save_chat_presets", None)):
+            self._build_presets(conn_layout)
         form = QFormLayout()
         form.setHorizontalSpacing(14)
         form.setVerticalSpacing(8)
@@ -170,6 +160,119 @@ class ChatDialog(QDialog):
         self.set_connection_expanded(True)
         self.busy(False)
         self.setStyleSheet(card_style(self._theme))
+        if self.preset_box is not None:
+            self._fit_presets()
+
+    def _build_presets(self, layout):
+        row = QHBoxLayout()
+        self.preset_box = StyledComboBox()
+        self.preset_box.set_theme(self._theme)
+        self.preset_box.setAccessibleName("服务预设")
+        self.preset_box.setPlaceholderText("选择预设")
+        self.preset_box.setSizeAdjustPolicy(StyledComboBox.AdjustToContents)
+        self.preset_box.currentIndexChanged.connect(self._switch_preset)
+        row.addWidget(self.preset_box, 1)
+        self.save_preset = QPushButton("保存")
+        self.delete_preset = QPushButton("删除")
+        for button, slot in ((self.save_preset, self._name_preset), (self.delete_preset, self._delete_preset)):
+            button.setAutoDefault(False)
+            button.clicked.connect(slot)
+            row.addWidget(button)
+        layout.addLayout(row)
+        hint = QLabel("预设仅保存名称、服务地址和模型（明文），不保存密钥")
+        hint.setObjectName("hintLabel")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self._refresh_presets(-1)
+
+    def _refresh_presets(self, index):
+        with QSignalBlocker(self.preset_box):
+            self.preset_box.clear()
+            self.preset_box.addItems([item.name for item in self.pet.preferences.chat_presets])
+            self.preset_box.setCurrentIndex(index)
+        self.delete_preset.setEnabled(index >= 0)
+        self._fit_presets()
+
+    def _fit_presets(self):
+        box = self.preset_box
+        metrics = box.fontMetrics()
+        width = max((metrics.horizontalAdvance(box.itemText(i)) for i in range(box.count())), default=0)
+        box.setMinimumWidth(width + 56)
+
+    def _switch_preset(self, index):
+        if index < 0:
+            return
+        item = self.pet.preferences.chat_presets[index]
+        try:
+            previous = service_id(self.url.text())
+        except ValueError:
+            previous = None
+        model = self.model.text().strip()
+        with QSignalBlocker(self.url), QSignalBlocker(self.model), QSignalBlocker(self.preset_box):
+            self.url.setText(item.url)
+            self.model.setText(item.model)
+            self.preset_box.setCurrentIndex(index)
+        self.delete_preset.setEnabled(True)
+        if previous != service_id(item.url):
+            self.key.clear()
+            self.clear_chat()
+        elif model != item.model:
+            self.clear_chat()
+        self._update_conn_toggle_text(self.conn_panel.isVisible())
+
+    def _deselect_preset(self):
+        if self.preset_box is not None:
+            with QSignalBlocker(self.preset_box):
+                self.preset_box.setCurrentIndex(-1)
+            self.delete_preset.setEnabled(False)
+
+    def _persist_presets(self, items, index, status):
+        if not self.pet.preferences.save_chat_presets(items):
+            self._set_status("预设写入失败，请重试", warn=True)
+            return
+        self._refresh_presets(index)
+        self._set_status(status)
+
+    def _delete_preset(self):
+        items = self.pet.preferences.chat_presets
+        index = self.preset_box.currentIndex()
+        if index >= 0:
+            self._persist_presets(items[:index] + items[index + 1:], -1, "已删除预设")
+
+    def _name_preset(self):
+        if self._name_dialog is not None:
+            return
+        url, model = self.url.text(), self.model.text()
+        generation = self._name_generation
+        dialog = self._name_dialog = QInputDialog(self)
+        dialog.setWindowTitle("保存预设")
+        dialog.setLabelText("预设名称（1–32 字，同名覆盖）")
+        dialog.setTextValue(self.preset_box.currentText())
+        dialog.setOkButtonText("保存")
+        dialog.setCancelButtonText("取消")
+        dialog.setStyleSheet(card_style(self._theme))
+
+        def complete(result):
+            if generation != self._name_generation or dialog is not self._name_dialog:
+                return
+            self._name_dialog = None
+            dialog.deleteLater()
+            if result != QDialog.Accepted or (url, model) != (self.url.text(), self.model.text()):
+                return
+            name = dialog.textValue()
+            key = self.key.text().strip()
+            if key and any(key in value for value in (name, url, model)):
+                self._set_status("预设中不能包含临时密钥", warn=True)
+                return
+            try:
+                items, index = upsert(self.pet.preferences.chat_presets, ChatPreset(name, url, model))
+            except ValueError:
+                self._set_status("请检查名称、地址和模型，最多 12 条预设，合计不超过 8 KiB", warn=True)
+                return
+            self._persist_presets(items, index, "已保存预设")
+
+        dialog.finished.connect(complete)
+        dialog.open()
 
     def is_configured(self):
         return bool(self.url.text().strip() and self.model.text().strip())
@@ -202,6 +305,7 @@ class ChatDialog(QDialog):
         self._update_conn_toggle_text(expanded)
 
     def _on_model_changed(self):
+        self._deselect_preset()
         self.clear_chat()
         self._update_conn_toggle_text(self.conn_panel.isVisible())
 
@@ -231,6 +335,11 @@ class ChatDialog(QDialog):
     def apply_theme(self, theme):
         self._theme = theme
         self.setStyleSheet(card_style(theme))
+        if self.preset_box is not None:
+            self.preset_box.set_theme(theme)
+            self._fit_presets()
+        if self._name_dialog is not None:
+            self._name_dialog.setStyleSheet(card_style(theme))
         self.render_transcript()
         self._set_status(self.status.text(), warn=self._status_warn)
 
@@ -244,6 +353,10 @@ class ChatDialog(QDialog):
         (self.input if configured else self.url).setFocus()
 
     def busy(self, active):
+        if self.preset_box is not None:
+            self.preset_box.setEnabled(not active)
+            self.save_preset.setEnabled(not active)
+            self.delete_preset.setEnabled(not active and self.preset_box.currentIndex() >= 0)
         for widget in (self.url, self.model, self.key, self.input, self.clear):
             widget.setEnabled(not active)
         self.submit.setEnabled(not active)
@@ -254,6 +367,7 @@ class ChatDialog(QDialog):
             self.retry.hide()
 
     def change_service(self):
+        self._deselect_preset()
         self.key.clear()
         self.clear_chat()
         self._update_conn_toggle_text(self.conn_panel.isVisible())
@@ -271,9 +385,7 @@ class ChatDialog(QDialog):
             return
         text, model = self.input.text().strip(), self.model.text().strip()
         try:
-            url = QUrl(endpoint(self.url.text()), QUrl.StrictMode)
-            if not url.isValid() or not url.host():
-                raise ValueError
+            url = service_url(self.url.text())
         except ValueError:
             self.set_connection_expanded(True)
             self._set_status("请填写 HTTPS 服务地址。仅本机可用 HTTP，不支持查询参数。")
@@ -409,6 +521,11 @@ class ChatDialog(QDialog):
             self.pet.start_chat_reaction(track)
 
     def _forget_session(self):
+        self._name_generation += 1
+        dialog, self._name_dialog = self._name_dialog, None
+        if dialog is not None:
+            dialog.reject()
+            dialog.deleteLater()
         self.key.clear()
         self.clear_chat()
 

@@ -2,6 +2,7 @@
 from dataclasses import asdict, dataclass, replace
 import json
 
+from chat_presets import decode_presets, encode_presets
 from placement import Placement
 from pathlib import Path
 
@@ -66,11 +67,23 @@ class Preferences:
             fullscreen_yield=self.bool_value("desktop/fullscreen_yield", True),
         )
 
+        self.chat_presets = decode_presets(self.store.value("chat/presets", "[]"))
         self.quota_alerts = self.bool_value("quota/alerts", False)
         try:
             self.placement = Placement(**json.loads(self.store.value("placement/state", "")))
         except (ValueError, TypeError, RecursionError):
             self.placement = None
+
+    def save_chat_presets(self, items):
+        items = tuple(items)
+        try:
+            raw = encode_presets(items)
+        except ValueError:
+            return False
+        if not self._save_key("chat/presets", raw):
+            return False
+        self.chat_presets = items
+        return True
 
     def save_placement(self, value):
         if value == self.placement:
