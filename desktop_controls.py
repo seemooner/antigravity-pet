@@ -850,6 +850,7 @@ class DesktopControls:
         self.menu = None
         self._settings = None
         self._wardrobe_open = False
+        self._cycling_costume = False
         self.hotkeys = None
         self.book = None
         self.companion = None
@@ -939,6 +940,61 @@ class DesktopControls:
         if not self.pet.closing:
             quick_actions.trigger(self, action, expected_focus=expected_focus)
 
+    def costume_notice(self, message):
+        pet = self.pet
+        pet.note("costume_status", message=message)
+        if not pet.isVisible():
+            return
+        if pet.dock:
+            pet.wake()
+            return
+        from companion_personal import ReactionBubble
+        if pet.reaction_bubble is None:
+            pet.reaction_bubble = ReactionBubble(pet)
+        pet.reaction_bubble.present(message, self.preferences.options.theme, important=True)
+
+    def cycle_costume(self):
+        from pet_preferences import COSTUMES
+        from wardrobe import LABELS, wear
+        pet, prefs = self.pet, self.preferences
+        if (pet.closing or self._cycling_costume or self._wardrobe_open
+                or (self._settings and self._settings.isVisible()) or self.fullscreen_controller.yielded):
+            return
+        self._cycling_costume = True
+        try:
+            old, saved = prefs.options, prefs.settings_snapshot()
+            start = COSTUMES.index(pet.costume)
+            for step in range(1, len(COSTUMES)):
+                index = (start + step) % len(COSTUMES)
+                key = COSTUMES[index]
+                if wear(pet, key, old.match_colors):
+                    break
+            else:
+                self.costume_notice("其他造型暂不可用")
+                return
+            try:
+                ok = prefs.save(replace(old, costume=key))
+            except OSError:
+                ok = False
+            if ok:
+                pet.note("quick_costume", costume=key)
+                self.costume_notice("已换装 · " + LABELS[index])
+                return
+            restored = prefs.restore_settings(saved)
+            if wear(pet, COSTUMES[start], old.match_colors):
+                self.costume_notice("保存失败，已恢复原造型" if restored else "原造型已恢复，设置写入失败")
+            elif wear(pet, "original", old.match_colors):
+                prefs.options = replace(old, costume="original")
+                written = prefs._save_key("appearance/costume", "original")
+                self.costume_notice("原造型不可用，已恢复基础造型" + ("" if written and restored else "，设置写入失败"))
+            else:
+                actual = pet.costume
+                prefs.options = replace(old, costume=actual)
+                written = prefs._save_key("appearance/costume", actual)
+                self.costume_notice("原造型与基础造型均不可用，保留当前造型" + ("" if written else "，设置写入失败"))
+        finally:
+            self._cycling_costume = False
+
     def open_wardrobe(self):
         if self._wardrobe_open or self.pet.closing or (self._settings and self._settings.isVisible()):
             return
@@ -965,6 +1021,7 @@ class DesktopControls:
         menu.setEnabled(self._settings is None or not self._settings.isVisible())
 
         menu.addAction("星穹衣橱…", self.open_wardrobe)
+        menu.addAction("切换下一套造型", self.cycle_costume)
         menu.addSeparator()
 
         def choose(**changes):

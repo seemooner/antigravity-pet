@@ -3,7 +3,7 @@
 MOUSE_ACTIONS = {
     "none": "关闭", "chat": "猫娘闲聊", "focus_toggle": "开始 / 暂停 / 继续专注",
     "wardrobe": "星穹衣橱", "companion": "陪伴纪念", "quota": "查看额度",
-    "peek": "贴边探头",
+    "peek": "贴边探头", "next_costume": "切换下一套造型",
 }
 
 
@@ -25,6 +25,8 @@ def trigger(controls, action, *, expected_focus=None):
         controls.pet.request_peek()
     elif action == "wardrobe":
         controls.open_wardrobe()
+    elif action == "next_costume":
+        controls.cycle_costume()
     elif action == "chat":
         controls.open_chat()
     elif action == "quota":
