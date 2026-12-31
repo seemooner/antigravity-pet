@@ -42,6 +42,7 @@ def validate(data):
 class MemoryBook:
     def __init__(self, path):
         self.path = Path(path).with_suffix(".memory.json") if path else None
+        self.revision = 0
         self.data = empty()
         self.error = ""
         self.read_failed = False
@@ -67,7 +68,10 @@ class MemoryBook:
 
     def clear(self):
         """Replace the record after the caller explicitly confirms a reset."""
-        return self._write(empty())
+        if not self._write(empty()):
+            return False
+        self.revision += 1
+        return True
 
     def _write(self, data):
         validate(data)
@@ -91,7 +95,10 @@ class MemoryBook:
             data.update(mood="", stamp=0)
         if not data["diary"]:
             data["days"] = {}
-        return self.save(data)
+        if not self.save(data):
+            return False
+        self.revision += 1
+        return True
 
     def record(self, kind, mood, today=None):
         self.last_contact = time.monotonic()

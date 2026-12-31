@@ -509,6 +509,7 @@ class DesktopControls:
         self.tray = None
         self.menu = None
         self._settings = None
+        self.book = None
         self.companion = None
         self.chat = None
         self.tokens = None
@@ -636,6 +637,8 @@ class DesktopControls:
             stars.place()
         if self.companion is not None:
             self.companion.apply_theme(options.theme)
+        if self.book is not None:
+            self.book.apply_theme(options.theme)
         if pet.quota_client:
             periodic = pet.quota_client.periodic
             periodic.stop()
@@ -794,12 +797,10 @@ class DesktopControls:
         self.move_to_screen(app.screenAt(QCursor.pos()) or app.primaryScreen(), event="desktop_find")
 
     def open_book(self):
-        from book_dialog import BookDialog
-        dialog = BookDialog(self.pet)
-        try:
-            dialog.exec()
-        finally:
-            dialog.deleteLater()
+        if self.book is None:
+            from book_dialog import BookDialog
+            self.book = BookDialog(self.pet)
+        self.book.open_current()
 
     def open_companion(self):
         if self.companion is None:
@@ -840,6 +841,10 @@ class DesktopControls:
         self.care.timer.stop()
         if self.companion is not None:
             self.companion.close()
+        if self.book is not None:
+            self.book.close()
+            self.book.deleteLater()
+            self.book = None
         if self.tokens is not None:
             self.tokens.shutdown()
             self.tokens.close()

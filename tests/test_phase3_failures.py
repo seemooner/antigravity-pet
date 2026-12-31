@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QSettings
 from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 import wardrobe
 from book_dialog import BookDialog
@@ -215,13 +215,14 @@ class FailureUiTests(TestCase):
         save = next(button for button in dialog.findChildren(QPushButton) if button.text() == "保存")
         self.assertFalse(save.isEnabled())
         dialog.commit()
-        with patch("book_dialog.QMessageBox.question", return_value=QMessageBox.No) as question:
-            dialog.clear_book()
-            self.assertEqual(question.call_args.args[-1], QMessageBox.No)
+        dialog.open_current()
+        dialog.clear_book()
+        self.assertTrue(dialog._confirm.cancel_btn.isDefault())
+        dialog._confirm.cancel_btn.click()
         self.assertEqual(damaged.read_bytes(), original)
         self.assertTrue(MemoryBook(path).read_failed)
-        with patch("book_dialog.QMessageBox.question", return_value=QMessageBox.Yes):
-            dialog.clear_book()
+        dialog.clear_book()
+        dialog._confirm.confirm_btn.click()
         self.assertFalse(book.read_failed)
         self.assertEqual(MemoryBook(path).data, empty())
         self.assertNotEqual(damaged.read_bytes(), original)

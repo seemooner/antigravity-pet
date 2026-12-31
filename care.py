@@ -126,7 +126,7 @@ class Care:
                 or (p.reaction_bubble and p.reaction_bubble.isVisible())
                 or (p._quota_ui and p._quota_ui.detail.isVisible())
                 or any(w is not None and w.isVisible() for w in
-                       (c.chat, c.tokens, c.companion, c._settings, c.menu)))
+                       (c.chat, c.tokens, c.companion, c.book, c._settings, c.menu)))
 
     def can_nudge(self):
         return (6 <= datetime.now().hour < 23 and self.plan.clock() >= self.plan.mute_until
