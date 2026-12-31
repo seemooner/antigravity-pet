@@ -414,9 +414,14 @@ class SettingsDialog(QDialog):
                 dialog.reject()
                 return
             self.controls.apply_options()
-            if card and "quota_group" in changes:
-                card.preferred_group = changes["quota_group"]
-                card.update_readings()
+            if "quota_group" in changes:
+                if card:
+                    card.preferred_group = changes["quota_group"]
+                    card.update_readings()
+                    selected = card.group
+                else:
+                    selected = changes["quota_group"]
+                self.controls.pet.quota_alerts.select(selected)
             self.open_current()
             dialog.accept()
 

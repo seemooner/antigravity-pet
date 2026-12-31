@@ -66,6 +66,7 @@ class Preferences:
             fullscreen_yield=self.bool_value("desktop/fullscreen_yield", True),
         )
 
+        self.quota_alerts = self.bool_value("quota/alerts", False)
         try:
             self.placement = Placement(**json.loads(self.store.value("placement/state", "")))
         except (ValueError, TypeError, RecursionError):
@@ -123,6 +124,12 @@ class Preferences:
         if self.store.status() != QSettings.NoError:
             return False
         self.options = options
+        return True
+
+    def save_quota_alerts(self, enabled):
+        if type(enabled) is not bool or not self._save_key("quota/alerts", enabled):
+            return False
+        self.quota_alerts = enabled
         return True
 
     def select_group(self, group):

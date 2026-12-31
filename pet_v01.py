@@ -30,6 +30,7 @@ from PySide6.QtGui import QCursor
 from gesture_policy import GesturePolicy
 from motion import FrameBuffer, MotionPack
 from pet_preferences import Preferences
+from quota_alerts import QuotaAlerts
 from quota_client import QuotaClient
 from star_card_style import menu_style
 from transitions import Entry, PoseEntries
@@ -97,6 +98,7 @@ class Pet(QWidget):
         self.dock_sides = tuple(side for side in SIDES if supports_docking(pack.tracks, (side,)))
         self.edge_policy = EdgeDockPolicy(pack.tracks, clock=self.now_ms)
         self.gesture_policy = GesturePolicy(clock=self.now_ms)
+        self.quota_alerts = QuotaAlerts()
         self.quota_client = QuotaClient(self, history_path=history_path) if live_quota else None
         self.has_quota = bool(self.dock_sides or live_quota)
         self._quota_ui = None
@@ -180,6 +182,7 @@ class Pet(QWidget):
         if self.has_quota and self._quota_ui is None:
             from dock_quota import DockQuota
             panel = DockQuota(self, self.quota_client)
+            panel.groups.currentTextChanged.connect(lambda: self.quota_alerts.select(panel.group))
             panel.badge.installEventFilter(self)
             panel.detail.installEventFilter(self)
             if self.preferences:
@@ -197,6 +200,12 @@ class Pet(QWidget):
 
     def note_quota_state(self):
         client = self.quota_client
+        preferred = self.preferences.options.quota_group if self.preferences else ""
+        text = self.quota_alerts.consume(client, preferred)
+        if (text and self.controls and self.preferences.quota_alerts and self.controls.care.can_nudge()):
+            if self.reaction_bubble is None:
+                self.reaction_bubble = ReactionBubble(self)
+            self.reaction_bubble.present(text, self.preferences.options.theme, important=False)
         if not client.busy:
             self.note("quota_read", status=client.state.status, version=client.version,
                       group_count=len(client.state.groups), history_count=len(client.history),

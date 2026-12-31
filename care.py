@@ -109,22 +109,37 @@ class Care:
         else:
             self.timer.stop()
 
-    def poll(self):
+    def _blocked(self):
         c = self.controls
         p = c.pet
-        opts = c.preferences.options
-        blocked = (p.closing or not p.isVisible() or p.dock or opts.activity == "quiet"
-                   or c.fullscreen_controller.yielded or c.focus_session.state.kind
-                   or system_busy() or c._fullscreen_probe(int(p.winId())))
-        if blocked:
-            self.plan.poll(datetime.now(), opts, True)
-            return
-        busy = (QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None
-                or p.gesture is not None or p.machine.update().phase != Phase.IDLE
+        return (p.closing or not p.isVisible() or p.dock or c.preferences.options.activity == "quiet"
+                or c.fullscreen_controller.yielded or c.focus_session.state.kind
+                or system_busy() or c._fullscreen_probe(int(p.winId())))
+
+    def _busy(self):
+        c = self.controls
+        p = c.pet
+        # update() advances the animation clock. Only inspect the last phase here.
+        return (QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None
+                or getattr(getattr(p, "stars", None), "order", None)
+                or p.gesture is not None or p.machine._phase != Phase.IDLE
                 or (p.reaction_bubble and p.reaction_bubble.isVisible())
                 or (p._quota_ui and p._quota_ui.detail.isVisible())
                 or any(w is not None and w.isVisible() for w in
                        (c.chat, c.tokens, c.companion, c._settings, c.menu)))
+
+    def can_nudge(self):
+        return (6 <= datetime.now().hour < 23 and self.plan.clock() >= self.plan.mute_until
+                and not self._blocked() and not self._busy())
+
+    def poll(self):
+        c = self.controls
+        p = c.pet
+        opts = c.preferences.options
+        if self._blocked():
+            self.plan.poll(datetime.now(), opts, True)
+            return
+        busy = self._busy()
         old = self.plan.greeted
         wall = datetime.now()
         text = self.plan.poll(wall, opts, False, busy)
@@ -177,4 +192,14 @@ class Care:
             quiet = self.plan.clock() < self.plan.mute_until
             action.setText("恢复关怀提醒" if quiet else "关怀静音 1 小时")
         menu.aboutToShow.connect(refresh_mute)
+        prefs = self.controls.preferences
+        alerts = menu.addAction("额度不足与恢复提醒")
+        alerts.setCheckable(True)
+        alerts.setChecked(prefs.quota_alerts)
+
+        def toggle_alerts(enabled):
+            if not prefs.save_quota_alerts(enabled):
+                alerts.setChecked(prefs.quota_alerts)
+
+        alerts.triggered.connect(toggle_alerts)
         menu.addAction("23:00 至 06:00 自动静音").setEnabled(False)
