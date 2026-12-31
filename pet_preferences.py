@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, QStandardPaths
 
 
+FOCUS_GOALS = (0, 25, 45, 60, 90, 120)
 REFRESH_MINUTES = (0, 5, 10, 15, 30)
 COSTUMES = ("rainbow", "carbon", "volt", "original", "soda")
 PET_SIZES = (256, 320)
@@ -38,6 +39,8 @@ class Preferences:
         profile = Path(QStandardPaths.writableLocation(QStandardPaths.GenericDataLocation))
         self.path = Path(path) if path is not None else profile / "AntigravityPet" / "settings.ini"
         self.store = QSettings(str(self.path), QSettings.IniFormat)
+        goal = self.store.value("focus/goal_minutes", 0)
+        self.focus_goal = next((m for m in FOCUS_GOALS if str(m) == str(goal)), 0)
         theme = self.store.value("appearance/theme", "dark")
         minutes = self.store.value("quota/refresh_minutes", 5)
         raw_size = self.store.value("appearance/pet_size", 256)
@@ -71,11 +74,24 @@ class Preferences:
     def save_placement(self, value):
         if value == self.placement:
             return True
+        if not self._save_key("placement/state", json.dumps(asdict(value), ensure_ascii=False)):
+            return False
+        self.placement = value
+        return True
+
+    def save_focus_goal(self, minutes):
+        if type(minutes) is not int or minutes not in FOCUS_GOALS:
+            return False
+        if not self._save_key("focus/goal_minutes", minutes):
+            return False
+        self.focus_goal = minutes
+        return True
+
+    def _save_key(self, key, value):
         # A fresh handle avoids carrying a sticky AccessError into the next attempt.
         store = QSettings(str(self.path), QSettings.IniFormat)
-        key = "placement/state"
         existed, previous = store.contains(key), store.value(key)
-        store.setValue(key, json.dumps(asdict(value), ensure_ascii=False))
+        store.setValue(key, value)
         store.sync()
         if store.status() != QSettings.NoError:
             if existed:
@@ -84,7 +100,6 @@ class Preferences:
                 store.remove(key)
             store.sync()
             return False
-        self.placement = value
         return True
 
     def bool_value(self, key, default):

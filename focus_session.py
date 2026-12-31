@@ -134,6 +134,7 @@ class FocusSession(QObject):
         self.pet = controls.pet
         self.state = Countdown()
         self.wall = time
+        self.celebrated_day = None
         self.store = FocusStore(getattr(getattr(self.pet, "companion", None), "path", None))
         self.custom = None
         self.closed = False
@@ -181,14 +182,25 @@ class FocusSession(QObject):
         result = state.settle(now, stop, self.wall)
         if result:
             kind, timely, day, minutes = result
+            reached = False
             if day:
                 self.store.record(day, minutes)
+                if not stop and not self.store.read_failed and not self.store.write_failed:
+                    goal = getattr(self.controls.preferences, "focus_goal", 0)
+                    if goal > 0 and day == self.store.today() and self.celebrated_day != day:
+                        after = self.store.data["daily"].get(day.isoformat(), {}).get("minutes", 0)
+                        if after - minutes < goal <= after:
+                            self.celebrated_day = day
+                            reached = True
                 overview = getattr(self.controls, "companion", None)
                 if overview and overview.isVisible():
                     overview.refresh_focus()
             self.schedule(now)
             if timely and not stop:
-                self.notify(kind)
+                if reached:
+                    self.notify(kind, goal_reached=True)
+                else:
+                    self.notify(kind)
                 self.sync()
         elif command is not None:
             if command == state.toggle:
@@ -212,7 +224,7 @@ class FocusSession(QObject):
             self.custom = None
             dialog.deleteLater()
 
-    def notify(self, kind):
+    def notify(self, kind, goal_reached=False):
         p = self.pet
         state = p.machine.update()
         fullscreen = getattr(self.controls, "fullscreen_controller", None)
@@ -226,6 +238,10 @@ class FocusSession(QObject):
             choices = ("stretch_rub", "stretch", "drink")
             text = (f"专注结束，休息 {self.state.duration} 分钟吧。" if self.state.kind == "休息"
                     else "这轮专注结束啦，起来活动一下吧。")
+            care = getattr(self.controls, "care", None)
+            if (goal_reached and 6 <= datetime.fromtimestamp(self.wall()).hour < 23
+                    and (not care or care.plan.clock() >= care.plan.mute_until)):
+                text += " 今日目标达成啦！"
         else:
             choices = ("wave_both", "wave")
             text = "休息结束啦，准备好再继续吧。"

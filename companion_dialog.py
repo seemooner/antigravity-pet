@@ -349,6 +349,11 @@ class CompanionDialog(QDialog):
         self.pages = QStackedWidget()
         self.pages.addWidget(badges)
         self.pages.addWidget(self.calendar)
+        if self.focus_session:
+            from focus_heatmap import FocusHeatmap
+            self.tabs.addTab("专注记录")
+            self.heatmap = FocusHeatmap(self.focus_session.store, pet.preferences)
+            self.pages.addWidget(self.heatmap)
         self.tabs.currentChanged.connect(self.pages.setCurrentIndex)
         self.tabs.currentChanged.connect(self._update_caption)
         milestone_layout.addWidget(self.pages)
@@ -409,7 +414,8 @@ class CompanionDialog(QDialog):
 
     def _update_caption(self):
         self.milestone_count.setText(
-            "底色标记相伴日，下划线标记纪念日" if self.tabs.currentIndex() else self._badge_count
+            (self._badge_count, "底色为相伴日，线为纪念日",
+             "颜色越深，专注越久")[self.tabs.currentIndex()]
         )
 
     def apply_theme(self, theme: str) -> None:
@@ -422,6 +428,8 @@ class CompanionDialog(QDialog):
             QTabBar::tab:selected {{ color:{violet}; border-bottom-color:{violet}; font-weight:600; }}
             QTabBar::tab:hover {{ color:{violet}; }}
         """)
+        if self.focus_session:
+            self.heatmap.apply_theme(self.theme)
         self.calendar.theme = self.theme
         if self.calendar.isVisible():
             self.calendar.refresh()
@@ -564,6 +572,7 @@ class CompanionDialog(QDialog):
 
     def refresh_focus(self):
         if self.focus_session:
+            self.heatmap.refresh()
             self.focus_stats.setText("\n".join(filter(None, self.focus_session.store.summary())))
 
     def confirm_focus_reset(self):

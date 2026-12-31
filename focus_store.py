@@ -57,6 +57,30 @@ class FocusStore:
         self.data["daily"] = {k: v for k, v in self.data["daily"].items()
                               if first <= k <= today.isoformat()}
 
+    def window(self, days):
+        if type(days) is not int or days not in (28, 90):
+            raise ValueError("Expected 28 or 90 days")
+        if self.read_failed:
+            return []
+        today = self.today()
+        result = []
+        for offset in reversed(range(days)):
+            day = today - timedelta(days=offset)
+            row = self.data["daily"].get(day.isoformat(), {})
+            result.append((day, row.get("sessions", 0), row.get("minutes", 0)))
+        return result
+
+    def streak(self, goal_minutes=0, *, rows=None):
+        rows = self.window(90) if rows is None else rows
+        if not rows:
+            return 0, 0, False
+        run = best = previous = 0
+        for _, sessions, minutes in rows:
+            met = minutes >= goal_minutes if goal_minutes > 0 else sessions > 0
+            previous, run = run, run + 1 if met else 0
+            best = max(best, run)
+        return run or previous, best, bool(run)
+
     def summary(self):
         if self.read_failed:
             return "专注记录不可用", ""
