@@ -142,6 +142,8 @@ class Pet(QWidget):
         self.timer.timeout.connect(self.update_frame)
         self.timer.setSingleShot(True)
         self.closing = False
+        self._middle_press = None
+        self._double_tail = False
         resolved_companion = (
             Path(companion_path) if companion_path is not None
             else (preferences.path.parent / "companion-state-v1.json" if preferences is not None else None)
@@ -1263,7 +1265,43 @@ class Pet(QWidget):
                 return region
         return None
 
+    def _queue_pointer_action(self, action):
+        controls = self.controls
+        if action == "focus_toggle":
+            stage = controls.focus_stage()
+            QTimer.singleShot(0, lambda: controls.trigger_quick_action(action, expected_focus=stage))
+        else:
+            QTimer.singleShot(0, lambda: controls.trigger_quick_action(action))
+
+    def mouseDoubleClickEvent(self, event):
+        self._middle_press = None
+        if event.button() != Qt.LeftButton or not self.controls or self.preferences.double_click == "none":
+            return super().mouseDoubleClickEvent(event)
+        if not self.region_at(event.position()):
+            event.ignore()
+            return
+        self._double_tail = True
+        event.accept()
+        self._queue_pointer_action(self.preferences.double_click)
+
+    def _middle_valid(self, event):
+        origin, dock = self._middle_press
+        delta = event.globalPosition().toPoint() - origin
+        return (self.isVisible() and self.dock is dock
+                and delta.manhattanLength() <= QApplication.startDragDistance())
+
     def mousePressEvent(self, event):
+        self._middle_press = None
+        if event.button() == Qt.MiddleButton and self.controls and self.preferences.middle_click != "none":
+            if (not self.isVisible() or event.buttons() != Qt.MiddleButton
+                    or self.gesture is not None or not self.region_at(event.position())):
+                event.ignore()
+                return
+            self._middle_press = event.globalPosition().toPoint(), self.dock
+            event.accept()
+            return
+        if event.button() == Qt.LeftButton:
+            self._double_tail = False
         if event.button() != Qt.LeftButton:
             return
         region = self.region_at(event.position())
@@ -1349,6 +1387,8 @@ class Pet(QWidget):
             self.sync_action()
 
     def mouseMoveEvent(self, event):
+        if self._middle_press and (event.buttons() != Qt.MiddleButton or not self._middle_valid(event)):
+            self._middle_press = None
         if self.gesture is None:
             return
         cursor = event.globalPosition().toPoint()
@@ -1401,12 +1441,28 @@ class Pet(QWidget):
                 self.record_companion("tap", track=tuned)
 
     def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MiddleButton:
+            valid = self._middle_press and self._middle_valid(event)
+            self._middle_press = None
+            if valid and not event.buttons() and self.region_at(event.position()):
+                self._queue_pointer_action(self.preferences.middle_click)
+                event.accept()
+            else:
+                event.ignore()
+            return
+        self._middle_press = None
+        if event.button() == Qt.LeftButton and self._double_tail:
+            self._double_tail = False
+            event.accept()
+            return
         if event.button() != Qt.LeftButton or self.gesture is None:
             return
         self.finish_gesture(event.globalPosition().toPoint())
         event.accept()
 
     def event(self, event):
+        if event.type() in (QEvent.Leave, QEvent.Hide, QEvent.UngrabMouse):
+            self._middle_press = None
         if event.type() == QEvent.UngrabMouse:
             self.finish_gesture()
         return super().event(event)

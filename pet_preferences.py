@@ -2,6 +2,8 @@
 from dataclasses import asdict, dataclass, replace
 import json
 
+from quick_actions import MOUSE_ACTIONS
+
 from chat_presets import decode_presets, encode_presets
 from placement import Placement
 from pathlib import Path
@@ -67,12 +69,23 @@ class Preferences:
             fullscreen_yield=self.bool_value("desktop/fullscreen_yield", True),
         )
 
+        for name in ("double_click", "middle_click"):
+            action = self.store.value("interaction/" + name, "", type=str)
+            setattr(self, name, action if action in MOUSE_ACTIONS else "none")
         self.chat_presets = decode_presets(self.store.value("chat/presets", "[]"))
         self.quota_alerts = self.bool_value("quota/alerts", False)
         try:
             self.placement = Placement(**json.loads(self.store.value("placement/state", "")))
         except (ValueError, TypeError, RecursionError):
             self.placement = None
+
+    def save_interaction(self, name, action):
+        if name not in ("double_click", "middle_click") or action not in MOUSE_ACTIONS:
+            return False
+        if getattr(self, name) != action and not self._save_key("interaction/" + name, action):
+            return False
+        setattr(self, name, action)
+        return True
 
     def save_chat_presets(self, items):
         items = tuple(items)

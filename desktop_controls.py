@@ -19,6 +19,7 @@ from care import Care
 from legacy_history_import import import_bailong_history, preview_bailong_history
 import login_start
 import placement
+import quick_actions
 from pet_preferences import ACTIVITY_LEVELS, PET_SIZES, REFRESH_MINUTES
 from preferences_import import adapt_legacy_settings, preview_preferences
 from quota_history import read_history
@@ -75,6 +76,13 @@ class SettingsDialog(QDialog):
         self.theme.addItem("夜紫", "dark")
         self.theme.addItem("浅薰衣草", "light")
 
+        self.double_click = StyledComboBox()
+        self.middle_click = StyledComboBox()
+        for combo, label in ((self.double_click, "双击桌宠"), (self.middle_click, "中键点击")):
+            combo.setAccessibleName(label)
+            for action, text in quick_actions.MOUSE_ACTIONS.items():
+                combo.addItem(text, action)
+
         self.top = StyledCheckBox("角色保持置顶")
         self.follow_cursor = StyledCheckBox("视线跟随附近的鼠标")
         self.peek = StyledCheckBox("贴边时随机探头")
@@ -90,7 +98,7 @@ class SettingsDialog(QDialog):
         self.hidden = StyledCheckBox("启动时隐藏角色到托盘")
 
         self._themed_controls = (
-            self.pet_size, self.activity, self.theme, self.refresh,
+            self.double_click, self.middle_click, self.pet_size, self.activity, self.theme, self.refresh,
             self.top, self.peek, self.follow_cursor, self.fullscreen_yield, self.autostart, self.hidden,
         )
 
@@ -174,6 +182,8 @@ class SettingsDialog(QDialog):
         form.addRow(size_label, self.pet_size)
         form.addRow(_form_label("待机活跃度"), self.activity)
         form.addRow(_form_label("星盘配色"), self.theme)
+        form.addRow(_form_label("双击桌宠"), self.double_click)
+        form.addRow(_form_label("中键点击"), self.middle_click)
         layout.addLayout(form)
 
         layout.addWidget(_divider())
@@ -275,6 +285,9 @@ class SettingsDialog(QDialog):
         self.pet_size.setCurrentIndex(max(0, self.pet_size.findData(options.pet_size)))
         self.activity.setCurrentIndex(max(0, self.activity.findData(options.activity)))
         self.theme.setCurrentIndex(max(0, self.theme.findData(options.theme)))
+        for name in ("double_click", "middle_click"):
+            combo = getattr(self, name)
+            combo.setCurrentIndex(combo.findData(getattr(self.controls.preferences, name)))
         self.top.setChecked(options.always_on_top)
         self.peek.setChecked(options.random_peek)
         self.follow_cursor.setChecked(options.follow_cursor)
@@ -315,14 +328,27 @@ class SettingsDialog(QDialog):
             refresh_minutes=self.refresh.currentData(),
             start_hidden=self.hidden.isChecked(),
         )
+        prefs = self.controls.preferences
+        pending = {"double_click": self.double_click.currentData(),
+                   "middle_click": self.middle_click.currentData()}
+        if any(action not in quick_actions.MOUSE_ACTIONS for action in pending.values()):
+            self.set_error("无效的鼠标动作")
+            return
+        old_options = prefs.options
+        previous = {name: getattr(prefs, name) for name in pending}
         try:
+            for name, action in pending.items():
+                if not prefs.save_interaction(name, action):
+                    raise OSError("无法保存鼠标动作")
+            if not prefs.save(options):
+                raise OSError("无法保存设置")
             if self.installed and self.autostart.isChecked() != login_start.enabled(self.installed):
                 login_start.configure(self.installed, self.autostart.isChecked())
-        except (OSError, subprocess.SubprocessError):
-            self.set_error("无法更新登录启动项，请检查当前安装版本或系统策略。")
-            return
-        if not self.controls.preferences.save(options):
-            self.set_error("无法保存设置")
+        except (OSError, subprocess.SubprocessError) as error:
+            failed = [name for name, action in previous.items() if not prefs.save_interaction(name, action)]
+            if prefs.options != old_options and not prefs.save(old_options):
+                failed.append("常规设置")
+            self.set_error(str(error) + (" 恢复失败 " + ", ".join(failed) if failed else ""))
             return
         self.controls.apply_options()
         self.accept()
@@ -509,6 +535,7 @@ class DesktopControls:
         self.tray = None
         self.menu = None
         self._settings = None
+        self._wardrobe_open = False
         self.book = None
         self.companion = None
         self.chat = None
@@ -559,21 +586,39 @@ class DesktopControls:
         self.menu.setStyleSheet(menu_style(self.preferences.options.theme))
         self.pet.populate_menu(self.menu, from_tray=True)
 
-    def appearance_menu(self, parent):
-        menu = parent.addMenu("外观")
-        options = self.preferences.options
-        menu.setStyleSheet(menu_style(options.theme))
-        menu.setEnabled(self._settings is None or not self._settings.isVisible())
+    def focus_stage(self):
+        return quick_actions.focus_stage(self)
 
-        def open_wardrobe():
+    def trigger_quick_action(self, action, *, expected_focus=None):
+        if not self.pet.closing:
+            quick_actions.trigger(self, action, expected_focus=expected_focus)
+
+    def open_wardrobe(self):
+        if self._wardrobe_open or self.pet.closing or (self._settings and self._settings.isVisible()):
+            return
+        self._wardrobe_open = True
+        QTimer.singleShot(0, self._show_wardrobe)
+
+    def _show_wardrobe(self):
+        try:
+            if self.pet.closing:
+                return
             from wardrobe import Wardrobe
             dialog = Wardrobe(self.pet)
             try:
                 dialog.exec()
             finally:
                 dialog.deleteLater()
+        finally:
+            self._wardrobe_open = False
 
-        menu.addAction("星穹衣橱…", open_wardrobe)
+    def appearance_menu(self, parent):
+        menu = parent.addMenu("外观")
+        options = self.preferences.options
+        menu.setStyleSheet(menu_style(options.theme))
+        menu.setEnabled(self._settings is None or not self._settings.isVisible())
+
+        menu.addAction("星穹衣橱…", self.open_wardrobe)
         menu.addSeparator()
 
         def choose(**changes):
