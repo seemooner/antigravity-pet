@@ -361,6 +361,11 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._migration_card(
             "本机数据备份与恢复", "包含偏好、陪伴、专注与手记。聊天、预设、额度组和登录启动项不随备份迁移。",
             self.export_backup_button, self.restore_backup_button))
+        self.diagnostics_button = QPushButton("查看诊断摘要…")
+        self.diagnostics_button.clicked.connect(self.show_diagnostics)
+        layout.addWidget(self._migration_card(
+            "本机诊断摘要", "检查运行环境、记录状态与热键冲突，不含聊天内容或服务地址。",
+            self.diagnostics_button))
         layout.addStretch(1)
         return page
 
@@ -555,6 +560,12 @@ class SettingsDialog(QDialog):
             return
         self.controls.apply_options()
         self.accept()
+
+    def show_diagnostics(self):
+        from diagnostics_report import DiagnosticsDialog
+        dialog = DiagnosticsDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def export_backup(self):
         path, _ = QFileDialog.getSaveFileName(self, "导出本机备份", "pet-backup.json", "JSON (*.json)")
