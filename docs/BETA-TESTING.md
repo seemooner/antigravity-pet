@@ -12,7 +12,7 @@
 - **下载后先核对 SHA-256**：运行安装器前，请务必在 PowerShell 中核对本地文件哈希与对应 GitHub Release 页面公布的 `SHA-256` 完全一致：
 
 ```powershell
-(Get-FileHash -Path ".\AntigravityPet-2.5.1-Setup-x64.exe" -Algorithm SHA256).Hash
+(Get-FileHash -Path ".\AntigravityPet-2.5.2-Setup-x64.exe" -Algorithm SHA256).Hash
 ```
 
 确认哈希一致且下载自官方仓库 `https://github.com/seemooner/antigravity-pet/releases` 后，再点击 SmartScreen 的「更多信息 → 仍要运行」。
