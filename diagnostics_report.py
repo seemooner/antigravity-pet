@@ -62,7 +62,7 @@ def collect(c):
     screens = {}
     for i, screen in enumerate(QApplication.screens(), 1):
         size = screen.size()
-        screens[f"屏幕 {i}"] = [size.width(), size.height(), round(screen.logicalDotsPerInch())]
+        screens[f"屏幕 {i}"] = [size.width(), size.height(), round(screen.devicePixelRatio(), 2)]
     quota = pet.quota_client
     token = c.tokens or getattr(getattr(pet, "stars", None), "token", None)
     cache = token.data if token else None

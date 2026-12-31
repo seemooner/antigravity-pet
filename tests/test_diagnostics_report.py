@@ -55,6 +55,16 @@ class DiagnosticTests(PetFixture):
             fake_token.refresh.assert_not_called()
             fake_token.scan.assert_not_called()
 
+        fake_screens = [
+            SimpleNamespace(size=lambda: SimpleNamespace(width=lambda: 1680, height=lambda: 1120),
+                            devicePixelRatio=lambda: 1.5),
+            SimpleNamespace(size=lambda: SimpleNamespace(width=lambda: 2048, height=lambda: 1152),
+                            devicePixelRatio=lambda: 1.25),
+        ]
+        with patch.object(QApplication, "screens", return_value=fake_screens):
+            dual = report.collect(c)
+            self.assertEqual(dual["screens"], {"屏幕 1": [1680, 1120, 1.5], "屏幕 2": [2048, 1152, 1.25]})
+
     def test_manifest(self):
         path = self.prefs.path.with_name("manifest.json")
         with patch.object(report.diagnostics, "FROZEN", True), patch.object(report.diagnostics, "MANIFEST", path):

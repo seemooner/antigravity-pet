@@ -39,6 +39,6 @@ py -3.13 -m venv .venv
 
 ## 署名与使用范围
 
-五套 Gemini 形象的原画作者均为 **ZipZipPipe（胖次狐）**，桌宠定妆照为 AI 辅助二次创作。感谢 Wunsch2048 的 [Codex 白龙桌宠](https://github.com/Wunsch2048/codex-bailong-desktop-pet) 以及早期贡献者。当前构建仅供个人非商业使用，请勿将角色与动画素材单独转发或重新授权。
+五套 Gemini 形象的原画作者均为 **ZipZipPipe（胖次狐）**，桌宠定妆照为 AI 辅助二次创作。感谢 Wunsch2048 的 [Codex 白龙桌宠](https://github.com/Wunsch2048/codex-bailong-desktop-pet) 以及早期贡献者。本项目程序源码采用根目录 [MIT 许可](LICENSE)；角色与动画素材单独受版权保护，不适用 MIT 许可，仅供个人非商业使用，请勿单独提取、转发或重新授权。
 
-[角色来源与使用范围](packaging/CHARACTER.md) · [历史版本许可](packaging/ORIGINAL-LICENSE.txt) · [Qt 与第三方声明](packaging/qt-6.9.2/NOTICE.md) · [2.0 验收记录](docs/V2.0-release.md)
+[源码许可 (MIT)](LICENSE) · [角色来源与使用范围](packaging/CHARACTER.md) · [公测安装与反馈说明](docs/BETA-TESTING.md) · [Qt 与第三方声明](packaging/qt-6.9.2/NOTICE.md) · [2.0 验收记录](docs/V2.0-release.md)
