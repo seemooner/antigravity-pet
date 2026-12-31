@@ -1,5 +1,11 @@
 """On-demand local Antigravity usage. Only aggregates reach the UI."""
-from datetime import date, timedelta
+import csv
+import io
+import json
+import os
+import re
+from datetime import date, datetime, timedelta
+from tempfile import NamedTemporaryFile
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Event
@@ -8,7 +14,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtCore import QObject, QPointF, QRectF, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import (
-    QAbstractItemView, QButtonGroup, QDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QButtonGroup, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
     QPushButton, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -47,6 +53,82 @@ def summarize_period_metric(rows, key):
             amount += values[key]
             observed += 1
     return amount, observed
+
+
+EXPORT_FIELDS = ("count", *METRICS)
+
+
+def _iso(value, timestamp=False):
+    if type(value) is not str or value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        raise ValueError("Invalid date")
+    if timestamp:
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+                            r"(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?", value):
+            raise ValueError("Invalid timestamp")
+        datetime.fromisoformat(value)
+    elif date.fromisoformat(value).isoformat() != value:
+        raise ValueError("Invalid day")
+    return value
+
+
+def _counter(value):
+    if value is None or value == "":
+        return None
+    if type(value) is not int or value < 0:
+        raise ValueError("Invalid counter")
+    return value
+
+
+def snapshot_token_export(data, days, today):
+    if type(today) is not date or type(days) is not int or days not in (0, 1, 7, 30):
+        raise ValueError("Invalid range")
+    daily = data["daily"]
+    scanned = _iso(data["scanned_at"], timestamp=True)
+    for day in daily:
+        _iso(day)
+    rows = []
+    for day, values in period(data, days, today):
+        if values is None:
+            values = {}
+        if not isinstance(values, dict):
+            raise ValueError("Invalid row")
+        rows.append({"date": day, **{k: _counter(values.get(k)) for k in EXPORT_FIELDS}})
+    totals = {}
+    for key in EXPORT_FIELDS:
+        observed = [row[key] for row in rows if row[key] is not None]
+        totals[key] = dict(sum=sum(observed), observed_days=len(observed))
+    return dict(exported_on=today.isoformat(), span_days=days or None,
+                range=f"{days}d" if days else "all", scanned_at=scanned, rows=rows, totals=totals)
+
+
+def format_token_export(snapshot, fmt):
+    if fmt == "json":
+        return json.dumps(snapshot, indent=2, allow_nan=False)
+    if fmt != "csv":
+        raise ValueError("Unknown export format")
+    stream = io.StringIO(newline="")
+    writer = csv.writer(stream, lineterminator="\n")
+    writer.writerow(("date", *EXPORT_FIELDS))
+    for row in snapshot["rows"]:
+        writer.writerow([_iso(row["date"]), *(_counter(row[k]) for k in EXPORT_FIELDS)])
+    return "\ufeff" + stream.getvalue()
+
+
+def write_export_file(path, content, *, bom=False):
+    path = Path(path)
+    temp = None
+    try:
+        with NamedTemporaryFile("w", dir=path.parent, delete=False, newline="",
+                                encoding="utf-8-sig" if bom else "utf-8") as out:
+            temp = Path(out.name)
+            out.write(content.lstrip("\ufeff") if bom else content)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temp, path)
+        temp = None
+    finally:
+        if temp:
+            temp.unlink(missing_ok=True)
 
 
 def format_axis_tick(value):
@@ -284,7 +366,11 @@ class TokenDialog(QDialog):
         self.span.setCurrentIndex(1)
         self.refresh = QPushButton("刷新")
         self.refresh.setObjectName("quotaRefresh")
-        for item in (self.metric_box, self.span, self.refresh):
+        self.export_btn = QPushButton("导出…")
+        self.export_btn.clicked.connect(self.export)
+        self._update_export_state()
+        self._view_revision = 0
+        for item in (self.metric_box, self.span, self.refresh, self.export_btn):
             header.addWidget(item)
         layout.addLayout(header)
 
@@ -403,10 +489,48 @@ class TokenDialog(QDialog):
         if self.refresh.isEnabled():
             self.scan()
 
+    def _update_export_state(self):
+        enabled = (self.data and self.data.get("daily") and self.refresh.isEnabled()
+                   and not self.cancelled.is_set())
+        self.export_btn.setEnabled(bool(enabled))
+
+    def hideEvent(self, event):
+        self._view_revision += 1
+        super().hideEvent(event)
+
+    def export(self):
+        if not self.export_btn.isEnabled() or not self.isVisible():
+            return
+        seq, revision = self._sequence, self._view_revision
+        try:
+            snapshot = snapshot_token_export(self.data, self.span.currentData(), self._rendered_day)
+            name = f"antigravity-tokens-{snapshot['range']}-{snapshot['exported_on']}.csv"
+            filename, chosen = QFileDialog.getSaveFileName(
+                self, "导出统计", name, "CSV (*.csv);;JSON (*.json)")
+            if (not filename or self.cancelled.is_set() or seq != self._sequence
+                    or revision != self._view_revision or not self.isVisible()
+                    or not self.export_btn.isEnabled()):
+                return
+            path = Path(filename)
+            fmt = "json" if chosen == "JSON (*.json)" else "csv"
+            if not path.suffix:
+                path = path.with_suffix("." + fmt)
+                if path.exists():
+                    self.status.setText("文件已存在，请选择完整文件名确认覆盖。")
+                    return
+            elif path.suffix.lower() != "." + fmt:
+                self.status.setText("文件扩展名与所选格式不一致，请重新选择。")
+                return
+            write_export_file(path, format_token_export(snapshot, fmt), bom=fmt == "csv")
+            self.status.setText(f"已导出 {fmt.upper()} 统计。")
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            self.status.setText("导出失败，请检查统计数据和保存位置。")
+
     def scan(self):
         if self.cancelled.is_set() or self.poll.isActive():
             return
         self.refresh.setEnabled(False)
+        self._update_export_state()
         self.status.setText("正在只读扫描本机应用会话…")
         if not self.data:
             self.trend.state_message = "正在只读扫描本机应用会话…"
@@ -428,10 +552,12 @@ class TokenDialog(QDialog):
 
     def shutdown(self):
         self.cancelled.set()
+        self._update_export_state()
         self.poll.stop()
 
     def loaded(self, data):
         self.refresh.setEnabled(True)
+        self._update_export_state()
         if not data or not data["read"] or not data.get("unique"):
             suffix = "，已保留上次结果" if self.data else ""
             self.status.setText("没有可用计数，请确认本机应用会话目录" + suffix)
@@ -447,6 +573,7 @@ class TokenDialog(QDialog):
             self.status.setText(f"本次有 {data['failed']} 个库无法读取，保留上次完整扫描结果。")
             return
         self.data = data
+        self._update_export_state()
         self.trend.state_message = ""
         self.status.setText(
             f"更新于 {data['scanned_at'].replace('T', ' ')}    "
@@ -460,7 +587,9 @@ class TokenDialog(QDialog):
         if not data:
             return
         _, _, _, ink, muted, *_ = PALETTES[self._theme]
-        rows = period(data, self.span.currentData(), date.today())
+        self._view_revision += 1
+        self._rendered_day = date.today()
+        rows = period(data, self.span.currentData(), self._rendered_day)
         key = METRICS[self.metric_box.currentIndex()]
         metric_name = self.metric_box.currentText()
         span_name = self.span.currentText()
