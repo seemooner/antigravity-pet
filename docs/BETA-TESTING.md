@@ -1,6 +1,6 @@
 # Antigravity Pet 公测安装与反馈说明
 
-> **当前状态**：公开测试安装包处于**发布准备阶段**。本项目五款 Gemini 拟人形象的原画作者为 **ZipZipPipe（胖次狐）**，在取得作者对免费非商用公测安装包内附二创动画素材的明确公开分发许可并归档前，公开 GitHub 仓库仅提供源码与文档，暂不上传包含角色动画素材的安装包。
+> **公测与版权说明**：本项目免费开源、仅限个人非商业使用。五款 Gemini 拟人形象的原画作者均为 **ZipZipPipe（胖次狐）**，本公测安装包（GitHub `Pre-release`）系依据作者在 [Pixiv《AI娘化》](https://www.pixiv.net/artworks/148186519)（「需要标注作者，不可商用」）及 [B 站《“亿万”身家的她们》](https://www.bilibili.com/video/BV1bARXBYEZz/)（「所以想拿去再创作什么的我也无所谓了」）的公开声明制作，未另行取得一对一书面再分发授权。角色与动画素材不适用 MIT 许可，严禁商用、单独提取或二次转发。**如原画作者或相关权利人对公开发布有任何异议，请通过 [GitHub Issues](https://github.com/seemooner/antigravity-pet/issues) 或联系仓库维护者告知，我们将立即下架并移除相关安装包与素材。**
 
 ---
 
@@ -12,7 +12,7 @@
 - **下载后先核对 SHA-256**：运行安装器前，请务必在 PowerShell 中核对本地文件哈希与对应 GitHub Release 页面公布的 `SHA-256` 完全一致：
 
 ```powershell
-(Get-FileHash -Path ".\AntigravityPet-2.5.0-Setup-x64.exe" -Algorithm SHA256).Hash
+(Get-FileHash -Path ".\AntigravityPet-2.5.1-Setup-x64.exe" -Algorithm SHA256).Hash
 ```
 
 确认哈希一致且下载自官方仓库 `https://github.com/seemooner/antigravity-pet/releases` 后，再点击 SmartScreen 的「更多信息 → 仍要运行」。

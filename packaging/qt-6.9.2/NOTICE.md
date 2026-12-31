@@ -12,4 +12,4 @@
 - [Qt Translations](https://download.qt.io/archive/qt/6.9/6.9.2/submodules/qttranslations-everywhere-src-6.9.2.tar.xz)
 - [PySide6 与 shiboken6](https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.9.2-src/pyside-setup-everywhere-src-6.9.2.tar.xz)
 
-以上为上游源码索引。对外提供软件前，需核对实际构建对应的完整源码、构建说明、第三方组件声明以及接收者取得源码的方式。此内部候选尚未完成该项验收。
+以上为上游源码索引。本项目程序源码与完整构建说明见公开仓库 https://github.com/seemooner/antigravity-pet（详见根目录 README.md、docs/BETA-TESTING.md 及安装目录 notices 文件夹）；用户可按上文说明自行替换兼容版本的 Qt 动态库。

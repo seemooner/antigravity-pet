@@ -2,8 +2,8 @@
 
 安装前请从托盘退出旧版。卸载仅移除应用和快捷方式，保留用户设置及历史数据。
 
-五套 Gemini 造型原画均由 ZipZipPipe（胖次狐）创作。感谢 Wunsch2048 的 Codex 白龙桌宠项目及历代贡献者。
+五套 Gemini 造型原画均由 ZipZipPipe（胖次狐）创作。本公测版依据作者公开非商用再创作声明制作。感谢 Wunsch2048 的 Codex 白龙桌宠项目及历代贡献者。
 
-仅供个人非商业使用。角色、立绘、动画不可商用或单独分发。完整署名、来源及第三方许可见安装目录下的 notices 文件夹。
+仅供个人非商业使用。角色、立绘、动画不可商用、不可单独提取或二次转发。如权利人对公开测试分发有任何异议，请联系仓库维护者立即下架。完整署名、来源及第三方许可见安装目录下的 notices 文件夹。
 
-For personal, non-commercial use only. Artwork by ZipZipPipe. See notices for credits and licenses.
+For personal, non-commercial use only. Artwork by ZipZipPipe. No commercial use or separate asset redistribution. Rights holders may request immediate removal via the project repository. See notices for credits and licenses.
