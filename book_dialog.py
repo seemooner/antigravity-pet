@@ -37,11 +37,11 @@ class BookDialog(QDialog):
         box.setContentsMargins(20, 16, 20, 18)
         box.setSpacing(10)
         title = QLabel("陪伴手记")
-        title.setObjectName("cardTitle")
+        title.setObjectName("dialogTitle")
         box.addWidget(title)
         hint = QLabel("仅存本机，不记录对话原文。关闭并保存将清除对应记录。")
         hint.setWordWrap(True)
-        hint.setObjectName("smallPrint")
+        hint.setObjectName("dialogSubtitle")
         box.addWidget(hint)
         self.checks = {}
         for key, label in zip(FLAGS, ("记住偏好动作与特别日子", "半小时内重开时延续桌宠心情",
@@ -51,6 +51,7 @@ class BookDialog(QDialog):
             box.addWidget(check)
             if key == "remember":
                 line = QHBoxLayout()
+                line.setContentsMargins(31, 0, 0, 0)
                 self.favorite = StyledComboBox()
                 for track, text in LIKES.items():
                     self.favorite.addItem(text, track)
@@ -79,6 +80,9 @@ class BookDialog(QDialog):
         for label, callback in (("清空本页", self.clear_book), ("取消", self.reject), ("保存", self.commit)):
             button = QPushButton(label)
             button.setAutoDefault(False)
+            button.setObjectName("primaryButton" if callback == self.commit else "ghostButton")
+            if callback == self.reject:
+                actions.addStretch(1)
             if callback == self.commit:
                 self.save_btn = button
             button.clicked.connect(callback)

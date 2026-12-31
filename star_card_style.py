@@ -433,6 +433,19 @@ def card_style(theme):
             background: {tok["accent_pressed"]};
             border-color: {tok["accent_pressed"]};
         }}
+        DiagnosticsDialog QPlainTextEdit {{
+            color: {ink}; background: {surface}; border: 1px solid {border};
+            border-radius: 10px; padding: 8px; font: 13px "Consolas";
+        }}
+        QPushButton#hotkeyEdit {{
+            background: {tok["surface_subtle"]}; color: {ink};
+            border: 1px solid {border}; border-bottom-width: 3px;
+            border-radius: 8px; padding: 3px 8px; font-weight: 600;
+        }}
+        QPushButton#hotkeyEdit:focus {{ border: 2px solid {tok["focus_ring"]}; }}
+        QPushButton#hotkeyEdit[recording="true"] {{
+            background: {tok["surface_hover"]}; color: {violet}; border: 2px solid {violet};
+        }}
         QPushButton#ghostButton {{
             background: transparent;
             color: {tok["ink_secondary"]};

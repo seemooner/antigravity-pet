@@ -344,9 +344,9 @@ class TokenDialog(QDialog):
         layout.setSpacing(12)
 
         header = QHBoxLayout()
-        header.setSpacing(10)
+        header.setSpacing(12)
         title_box = QVBoxLayout()
-        title_box.setSpacing(2)
+        title_box.setSpacing(4)
         title = QLabel("Token 统计")
         title.setObjectName("dialogTitle")
         subtitle = QLabel("本机 Antigravity 应用估算")
@@ -413,6 +413,7 @@ class TokenDialog(QDialog):
 
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels(["本地日期", "生成次数", *LABELS])
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.table.horizontalHeaderItem(0).setTextAlignment(Qt.AlignCenter)
         for col in range(1, 6):
             self.table.horizontalHeaderItem(col).setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)

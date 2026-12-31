@@ -69,6 +69,8 @@ class HotkeyEdit(QPushButton):
     def __init__(self, dialog, name):
         super().__init__()
         self.dialog = dialog
+        self.setObjectName("hotkeyEdit")
+        self.setProperty("recording", False)
         self.setAccessibleName("录制" + hotkeys.LABELS[name])
         self.setAutoDefault(False)
         self.combo = ""
@@ -229,8 +231,8 @@ class SettingsDialog(QDialog):
         title.setObjectName("dialogTitle")
         descriptions = (
             "调整角色大小、配色和桌面互动方式",
-            "设置额度刷新频率和开机启动方式",
-            "先预览旧版数据，确认后再导入",
+            "管理额度刷新、登录启动与全局热键",
+            "备份与恢复本机数据、导入旧记录或查看诊断摘要",
         )
         subtitle = QLabel(descriptions[0])
         self.tabs.currentChanged.connect(lambda index: subtitle.setText(descriptions[index]))
@@ -257,7 +259,7 @@ class SettingsDialog(QDialog):
         page = QWidget()
         page.setObjectName("tabPage")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 16, 0, 8)
+        layout.setContentsMargins(0, 16, 12, 16)
         layout.setSpacing(12)
 
         form = QFormLayout()
@@ -293,7 +295,7 @@ class SettingsDialog(QDialog):
         page = QWidget()
         page.setObjectName("tabPage")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 16, 0, 8)
+        layout.setContentsMargins(0, 16, 12, 16)
         layout.setSpacing(12)
 
         form = QFormLayout()
@@ -339,7 +341,7 @@ class SettingsDialog(QDialog):
         page = QWidget()
         page.setObjectName("tabPage")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 16, 0, 8)
+        layout.setContentsMargins(0, 16, 12, 16)
         layout.setSpacing(12)
         layout.addWidget(self._migration_card(
             "导入旧版设置",
@@ -428,7 +430,13 @@ class SettingsDialog(QDialog):
             return
         if self.recorder:
             self.recorder.set_combo(self.recorder.combo)
-        self.recorder = edit
+        previous, self.recorder = self.recorder, edit
+        for field in (previous, edit):
+            if field:
+                field.setProperty("recording", field is edit)
+                field.style().unpolish(field)
+                field.style().polish(field)
+                field.update()
         manager = self.controls.hotkeys
         if manager:
             error = manager.record(edit is not None)

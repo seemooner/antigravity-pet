@@ -40,13 +40,13 @@ class ChatDialog(QDialog):
         self._init_timers()
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 16)
-        layout.setSpacing(10)
+        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setSpacing(12)
 
         header = QHBoxLayout()
-        header.setSpacing(10)
+        header.setSpacing(12)
         title_box = QVBoxLayout()
-        title_box.setSpacing(2)
+        title_box.setSpacing(4)
         title = QLabel("Gemini")
         title.setObjectName("dialogTitle")
         subtitle = QLabel("临时对话 · 关闭后清空")
@@ -67,7 +67,7 @@ class ChatDialog(QDialog):
         self.conn_panel = QFrame()
         self.conn_panel.setObjectName("infoCard")
         conn_layout = QVBoxLayout(self.conn_panel)
-        conn_layout.setContentsMargins(14, 12, 14, 12)
+        conn_layout.setContentsMargins(16, 12, 16, 12)
         conn_layout.setSpacing(8)
         self._name_dialog = None
         self._name_generation = 0
@@ -75,7 +75,7 @@ class ChatDialog(QDialog):
         if hasattr(pet.preferences, "chat_presets") and callable(getattr(pet.preferences, "save_chat_presets", None)):
             self._build_presets(conn_layout)
         form = QFormLayout()
-        form.setHorizontalSpacing(14)
+        form.setHorizontalSpacing(16)
         form.setVerticalSpacing(8)
         self.url, self.model, self.key = QLineEdit(), QLineEdit(), QLineEdit()
         self.url.setPlaceholderText("https://服务地址/v1")
@@ -147,7 +147,7 @@ class ChatDialog(QDialog):
         footer = QHBoxLayout()
         footer.setSpacing(8)
         self.clear = QPushButton("清空对话")
-        self.clear.setObjectName("textLink")
+        self.clear.setObjectName("ghostButton")
         self.clear.setAutoDefault(False)
         self.clear.clicked.connect(self.clear_chat)
         privacy = QLabel("密钥仅在本次窗口有效")
@@ -174,6 +174,7 @@ class ChatDialog(QDialog):
         row.addWidget(self.preset_box, 1)
         self.save_preset = QPushButton("保存")
         self.delete_preset = QPushButton("删除")
+        self.delete_preset.setObjectName("ghostButton")
         for button, slot in ((self.save_preset, self._name_preset), (self.delete_preset, self._delete_preset)):
             button.setAutoDefault(False)
             button.clicked.connect(slot)
@@ -277,15 +278,6 @@ class ChatDialog(QDialog):
     def is_configured(self):
         return bool(self.url.text().strip() and self.model.text().strip())
 
-    def _sync_submit_style(self):
-        target = "primaryButton" if self.is_configured() else "quietPrimary"
-        if self.submit.objectName() != target:
-            self.submit.setObjectName(target)
-            style = self.submit.style()
-            style.unpolish(self.submit)
-            style.polish(self.submit)
-            self.submit.update()
-
     def _set_status(self, text, *, warn=False):
         self._status_warn = warn
         self.status.setText(text)
@@ -297,7 +289,6 @@ class ChatDialog(QDialog):
         state = "已配置" if self.is_configured() else "未配置"
         action = "收起" if expanded else "展开"
         self.conn_toggle.setText(f"{action}连接设置 · {state}")
-        self._sync_submit_style()
 
     def set_connection_expanded(self, expanded):
         expanded = bool(expanded)

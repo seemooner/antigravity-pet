@@ -8,11 +8,11 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QSize, QRectF
 from PySide6.QtGui import QImage, QPainter, QPixmap, QIcon
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QVBoxLayout, QPushButton,
-                              QToolButton, QCheckBox, QLabel, QButtonGroup, QMessageBox)
+                              QToolButton, QSizePolicy, QLabel, QButtonGroup, QMessageBox)
 from diagnostics import FROZEN, MANIFEST, digest
 from motion import MotionPack, FrameBuffer
 from pet_preferences import COSTUMES
-from star_card_style import PALETTES
+from star_card_style import PALETTES, StyledCheckBox
 
 from costume_paths import ROOT
 STYLES = dict(rainbow=0, carbon=1, volt=2, soda=3)
@@ -251,7 +251,11 @@ class Wardrobe(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(16)
+        title = QLabel("星穹衣橱")
+        title.setObjectName("dialogTitle")
+        layout.addWidget(title)
         self.heading = QLabel()
+        self.heading.setObjectName("dialogSubtitle")
         layout.addWidget(self.heading)
         cards = QHBoxLayout()
         cards.setSpacing(8)
@@ -271,14 +275,17 @@ class Wardrobe(QDialog):
                 b.setIcon(QIcon(QPixmap.fromImage(image)))
             except RESOURCE_ERRORS:
                 self.disable_costume(i)
-            cards.addWidget(b)
-        self.match = QCheckBox("额度星盘与 Token 面板跟随服装配色")
+            b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            b.setMinimumWidth(146)
+            cards.addWidget(b, 1)
+        self.match = StyledCheckBox("额度星盘与 Token 面板跟随服装配色")
         self.match.setChecked(pet.preferences.options.match_colors)
         row = QHBoxLayout()
         layout.addLayout(row)
         row.addWidget(self.match)
         row.addStretch()
         cancel = QPushButton("取消")
+        cancel.setObjectName("ghostButton")
         self.apply = QPushButton("应用造型")
         self.apply.setObjectName("apply")
         self.apply.setDefault(True)
@@ -321,24 +328,28 @@ class Wardrobe(QDialog):
         focus = selected if selected.isEnabled() else next((b for b in self.group.buttons() if b.isEnabled()), None)
         if focus and move_focus:
             focus.setFocus()
-        self.heading.setText(f"<b style='font-size:20px'>星穹衣橱</b>　{LABELS[current]}")
+        self.heading.setText(f"当前试穿 · {LABELS[current]}")
         names = "、".join(LABELS[index] for index in sorted(self.unavailable))
         self.notice.setText(f"{names} 的造型资源不可用。" if names else "")
         self.style_for(COSTUMES[current])
 
     def style_for(self, key):
         theme = self.pet.preferences.options.theme
+        self.match.set_theme(theme)
         bg, soft, border, ink, muted, accent, _, _ = PALETTES[theme]
         if key in ACCENTS:
             accent = ACCENTS[key][theme == "light"]
         self.setStyleSheet(f"""
             QDialog {{background:{bg}}}
             QWidget {{color:{ink}; font:14px "Microsoft YaHei UI"}}
-            QToolButton, QPushButton {{background:{soft};border:2px solid {soft};border-radius:14px;padding:7px 3px}}
+            QLabel#dialogTitle {{font-size:20px;font-weight:600}}
+            QLabel#dialogSubtitle {{color:{muted}}}
+            QPushButton#ghostButton {{background:transparent}}
+            QToolButton, QPushButton {{background:{soft};border:2px solid {soft};border-radius:10px;padding:7px 3px}}
             QToolButton:hover, QPushButton:hover {{border-color:{muted}}}
             QToolButton:checked {{border:2px solid {accent};color:{accent}}}
             QToolButton:disabled, QPushButton:disabled {{color:{muted};border-color:{soft}}}
-            QToolButton:focus {{border-color:{ink};border-style:dotted}}
+            QToolButton:focus {{border-color:{ink};border-style:solid}}
             QPushButton {{padding:7px 17px}}
             QPushButton#apply {{background:{accent};color:{bg};font-weight:bold;border-color:{accent}}}
             QPushButton#apply:disabled {{background:{soft};color:{muted};border-color:{soft}}}

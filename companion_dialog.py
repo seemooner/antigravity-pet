@@ -271,6 +271,7 @@ class CompanionDialog(QDialog):
         self.focus_session = getattr(getattr(pet, "controls", None), "focus_session", None)
         if self.focus_session:
             focus_row = QHBoxLayout()
+            focus_row.setSpacing(12)
             self.focus_stats = QLabel()
             self.focus_stats.setObjectName("formLabel")
             self.focus_stats.setWordWrap(True)
@@ -353,6 +354,7 @@ class CompanionDialog(QDialog):
             from focus_heatmap import FocusHeatmap
             self.tabs.addTab("专注记录")
             self.heatmap = FocusHeatmap(self.focus_session.store, pet.preferences)
+            self.heatmap.setContentsMargins(0, 4, 0, 4)
             self.pages.addWidget(self.heatmap)
         self.tabs.currentChanged.connect(self.pages.setCurrentIndex)
         self.tabs.currentChanged.connect(self._update_caption)
