@@ -7,36 +7,9 @@ import logging
 from PySide6.QtCore import QAbstractNativeEventFilter, QTimer
 from PySide6.QtWidgets import QApplication
 
-LABELS = {"toggle_visibility": "显示 / 隐藏", "find_pet": "找回桌宠",
-          "focus_toggle": "切换专注", "open_chat": "猫娘闲聊"}
-DEFAULTS = dict(zip(LABELS, ("Ctrl+Alt+Shift+" + key for key in "PFTC")))
-MODS = {"Ctrl": 2, "Alt": 1, "Shift": 4}
-KEYS = {key: ord(key) for key in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"}
-KEYS.update({f"F{i}": 111 + i for i in range(1, 12)}, Space=32)
+from hotkey_schema import DEFAULTS, LABELS, MODS, KEYS, normalize, parse
+
 _IDS = cycle(range(0x4100, 0xC000))
-
-
-def parse(combo):
-    if not isinstance(combo, str):
-        raise ValueError("无效的快捷键")
-    *mods, key = [part.strip().title() for part in combo.split("+")]
-    if (key not in KEYS or len(mods) < 2 or len(set(mods)) != len(mods)
-            or not set(mods) <= MODS.keys()):
-        raise ValueError("请使用至少两个修饰键 Ctrl、Alt、Shift，加字母、数字、F1–F11 或空格")
-    return ("+".join([m for m in MODS if m in mods] + [key]),
-            sum(MODS[m] for m in mods), KEYS[key])
-
-
-def normalize(bindings):
-    if not isinstance(bindings, dict) or bindings.keys() != LABELS.keys():
-        raise ValueError("热键配置不完整")
-    result = {}
-    for name, combo in bindings.items():
-        value = "" if combo == "" else parse(combo)[0]
-        if value and value in result.values():
-            raise ValueError(f"快捷键重复 {value}")
-        result[name] = value
-    return result
 
 
 class MSG(ct.Structure):
@@ -70,6 +43,7 @@ class HotkeyManager(QAbstractNativeEventFilter):
         self.backend = backend or Windows()
         self.active = {}
         self.conflicts = {}
+        self.errors = {}
         self.ids = {}
         self.generation = 0
         self.recording = self.closed = False
@@ -79,6 +53,7 @@ class HotkeyManager(QAbstractNativeEventFilter):
     def _sync(self, target):
         self.generation += 1
         self.conflicts = {}
+        self.errors = {}
         # Keep failed releases tracked, but never dispatch a retired binding.
         for ident, (name, combo, _) in list(self.ids.items()):
             if target.get(name) == combo:
@@ -87,6 +62,7 @@ class HotkeyManager(QAbstractNativeEventFilter):
             self.active.pop(name, None)
             error = self.backend.release(ident)
             if error:
+                self.errors[name] = ("release", error)
                 self.conflicts[name] = f"注销 {combo} 失败 ({error})"
             else:
                 del self.ids[ident]
@@ -99,6 +75,7 @@ class HotkeyManager(QAbstractNativeEventFilter):
                 ident = next(_IDS)
             error = self.backend.bind(ident, mods, vk)
             if error:
+                self.errors[name] = ("bind", error)
                 self.conflicts[name] = f"{combo} 注册失败 ({error})"
             else:
                 self.ids[ident] = name, combo, (vk << 16) | mods
@@ -106,11 +83,12 @@ class HotkeyManager(QAbstractNativeEventFilter):
         return "，".join(f"{LABELS[n]} {e}" for n, e in self.conflicts.items())
 
     def snapshot(self):
-        return self.active.copy(), self.conflicts.copy()
+        return self.active.copy(), self.conflicts.copy(), self.errors.copy()
 
     def restore(self, snapshot):
-        active, conflicts = snapshot
+        active, conflicts, errors = snapshot
         error = self._sync(active)
+        self.errors = {**errors, **self.errors}
         self.conflicts = {**conflicts, **self.conflicts}
         return error
 

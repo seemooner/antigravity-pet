@@ -89,9 +89,9 @@ class Preferences:
         except (ValueError, TypeError, RecursionError):
             self.placement = None
 
-    def save_hotkeys(self, enabled, bindings):
+    def save_hotkeys(self, enabled, bindings, *, force=False):
         bindings = normalize(bindings)
-        if (enabled, bindings) == (self.hotkeys_enabled, self.hotkeys):
+        if not force and (enabled, bindings) == (self.hotkeys_enabled, self.hotkeys):
             return True
         raw = json.dumps({"enabled": enabled, "bindings": bindings})
         if not self._save_key("hotkeys/state", raw):
@@ -99,10 +99,10 @@ class Preferences:
         self.hotkeys_enabled, self.hotkeys = enabled, bindings
         return True
 
-    def save_interaction(self, name, action):
+    def save_interaction(self, name, action, *, force=False):
         if name not in ("double_click", "middle_click") or action not in MOUSE_ACTIONS:
             return False
-        if getattr(self, name) != action and not self._save_key("interaction/" + name, action):
+        if (force or getattr(self, name) != action) and not self._save_key("interaction/" + name, action):
             return False
         setattr(self, name, action)
         return True
@@ -172,6 +172,16 @@ class Preferences:
         keys.extend(("hotkeys/state", "interaction/double_click", "interaction/middle_click"))
         values = {k: (self.store.contains(k), self.store.value(k)) for k in keys}
         return values, self.options, self.hotkeys_enabled, self.hotkeys, self.double_click, self.middle_click
+
+    def full_snapshot(self):
+        saved = self.settings_snapshot()
+        for key in ("focus/goal_minutes", "quota/alerts"):
+            saved[0][key] = self.store.contains(key), self.store.value(key)
+        return saved, self.focus_goal, self.quota_alerts
+
+    def restore_full(self, snapshot):
+        saved, self.focus_goal, self.quota_alerts = snapshot
+        return self.restore_settings(saved) and self.full_snapshot() == snapshot
 
     def restore_settings(self, snapshot):
         values, self.options, self.hotkeys_enabled, self.hotkeys, self.double_click, self.middle_click = snapshot

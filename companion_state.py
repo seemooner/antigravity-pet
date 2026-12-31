@@ -201,8 +201,8 @@ def stage_progress(snapshot: CompanionSnapshot) -> StageProgress:
     next_stage = STAGES[idx + 1]
     days = snapshot.active_days_count
     points = snapshot.total_points
-    day_frac = 1.0 if next_stage.min_days == 0 else min(1.0, days / next_stage.min_days)
-    pt_frac = 1.0 if next_stage.min_points == 0 else min(1.0, points / next_stage.min_points)
+    day_frac = 1.0 if next_stage.min_days == 0 or days >= next_stage.min_days else days / next_stage.min_days
+    pt_frac = 1.0 if next_stage.min_points == 0 or points >= next_stage.min_points else points / next_stage.min_points
     ratio = round(0.5 * day_frac + 0.5 * pt_frac, 4)
     parts = []
     rem_days = max(0, next_stage.min_days - days)

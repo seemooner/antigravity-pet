@@ -20,6 +20,7 @@ from legacy_history_import import import_bailong_history, preview_bailong_histor
 import login_start
 import placement
 import quick_actions
+import profile_backup as backup
 import global_hotkeys as hotkeys
 from pet_preferences import ACTIVITY_LEVELS, PET_SIZES, REFRESH_MINUTES
 from preferences_import import adapt_legacy_settings, preview_preferences
@@ -130,6 +131,8 @@ class SettingsDialog(QDialog):
     def __init__(self, controls):
         super().__init__(controls.pet)
         self.controls = controls
+        self._restoring_backup = False
+        self._migration_generation = 0
         self.installed = None
         self.setWindowTitle("桌宠设置")
         self.setMinimumWidth(440)
@@ -343,6 +346,10 @@ class SettingsDialog(QDialog):
             "从 JSON 文件中选择要沿用的设置",
             self.import_button,
         ))
+        self.export_backup_button = QPushButton("导出备份…")
+        self.restore_backup_button = QPushButton("恢复备份…")
+        self.export_backup_button.clicked.connect(self.export_backup)
+        self.restore_backup_button.clicked.connect(self.restore_backup)
         history_desc = "只读打开白龙 SQLite 记录，去重后合并至本机"
         if not self.history_import_button.isEnabled():
             history_desc += "（当前为本地演示模式，未启用额度历史）"
@@ -351,11 +358,14 @@ class SettingsDialog(QDialog):
             history_desc,
             self.history_import_button,
         ))
+        layout.addWidget(self._migration_card(
+            "本机数据备份与恢复", "包含偏好、陪伴、专注与手记。聊天、预设、额度组和登录启动项不随备份迁移。",
+            self.export_backup_button, self.restore_backup_button))
         layout.addStretch(1)
         return page
 
     @staticmethod
-    def _migration_card(title_text, description, button):
+    def _migration_card(title_text, description, *buttons):
         card = QFrame()
         card.setObjectName("infoCard")
         body = QVBoxLayout(card)
@@ -365,7 +375,8 @@ class SettingsDialog(QDialog):
         title.setObjectName("cardTitle")
         desc = _hint(description)
         row = QHBoxLayout()
-        row.addWidget(button)
+        for button in buttons:
+            row.addWidget(button)
         row.addStretch(1)
         body.addWidget(title)
         body.addWidget(desc)
@@ -545,6 +556,98 @@ class SettingsDialog(QDialog):
         self.controls.apply_options()
         self.accept()
 
+    def export_backup(self):
+        path, _ = QFileDialog.getSaveFileName(self, "导出本机备份", "pet-backup.json", "JSON (*.json)")
+        if path:
+            try:
+                backup.export(self.controls, path)
+                self.set_error("已导出本机备份")
+            except (ValueError, OSError):
+                self.set_error("无法导出。请检查记录完整性、文件大小或目标路径。")
+
+    def restore_backup(self):
+        path, _ = QFileDialog.getOpenFileName(self, "恢复本机备份", "", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            preview = backup.Preview(self, backup.read_limited(path))
+            dialog = QDialog(self)
+            dialog.setWindowTitle("确认恢复本机数据")
+            dialog.setMinimumWidth(372)
+            dialog.setStyleSheet(card_style(self.controls.preferences.options.theme))
+            layout = QVBoxLayout(dialog)
+            layout.setContentsMargins(20, 20, 20, 16)
+            layout.setSpacing(12)
+            title = QLabel("确认恢复本机数据")
+            title.setObjectName("dialogTitle")
+            layout.addWidget(title)
+            card = QFrame()
+            card.setObjectName("infoCard")
+            body = QVBoxLayout(card)
+            body.setContentsMargins(16, 12, 16, 12)
+            body.setSpacing(8)
+            summary = QLabel("将替换：" + "、".join(backup.LABELS[n] for n in preview.names))
+            summary.setWordWrap(True)
+            body.addWidget(summary)
+            if backup.damaged(self.controls).intersection(preview.names):
+                warn = QLabel("将覆盖当前已损坏的本地记录")
+                warn.setWordWrap(True)
+                body.addWidget(warn)
+            keep = _hint("未列出的数据、聊天预设和额度组将保留")
+            body.addWidget(keep)
+            layout.addWidget(card)
+            buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            buttons.setLayoutDirection(Qt.RightToLeft)
+            ok_btn = buttons.button(QDialogButtonBox.Ok)
+            ok_btn.setText("确认恢复")
+            ok_btn.setObjectName("primaryButton")
+            ok_btn.setLayoutDirection(Qt.LeftToRight)
+            cancel_btn = buttons.button(QDialogButtonBox.Cancel)
+            cancel_btn.setText("取消")
+            cancel_btn.setObjectName("ghostButton")
+            cancel_btn.setLayoutDirection(Qt.LeftToRight)
+            cancel_btn.setDefault(True)
+            buttons.accepted.connect(dialog.accept)
+            buttons.rejected.connect(dialog.reject)
+            layout.addWidget(buttons)
+            accepted = dialog.exec()
+            dialog.deleteLater()
+            if accepted:
+                preview.confirm()
+        except backup.RestoreError as error:
+            self.set_error(str(error))
+        except (ValueError, OSError):
+            self.set_error("备份无效或文件不可访问，请检查后重试。")
+
+    def refresh_restored(self, sections):
+        c = self.controls
+        self._migration_generation += 1
+        for parent in (self, c.book, c.companion):
+            if parent is not None:
+                for dialog in parent.findChildren(QDialog):
+                    dialog.reject()
+        if c.chat:
+            c.chat._name_generation += 1
+            dialog, c.chat._name_dialog = c.chat._name_dialog, None
+            if dialog:
+                dialog.reject()
+                dialog.deleteLater()
+        if "memory_book" in sections:
+            c.pet.book.revision += 1
+            if c.book:
+                c.book.reload()
+        if "focus" in sections or "preferences" in sections:
+            c.focus_session.celebrated_day = None
+            c.focus_session.sync()
+        if c.companion:
+            c.companion.refresh()
+            c.companion.refresh_focus()
+        if "preferences" in sections:
+            c.apply_options()
+        self.open_current()
+        self.tabs.setCurrentIndex(1 if c.hotkeys and c.hotkeys.conflicts else 2)
+        self.set_error("恢复完成，请检查热键冲突" if c.hotkeys and c.hotkeys.conflicts else "恢复完成")
+
     def choose_import(self):
         path, _ = QFileDialog.getOpenFileName(self, "选择旧设置", "", "JSON 设置 (*.json)")
         if not path:
@@ -626,7 +729,11 @@ class SettingsDialog(QDialog):
         apply.setEnabled(bool(changes))
         layout.addWidget(buttons)
 
+        generation = getattr(self, "_migration_generation", 0)
+
         def commit_preview():
+            if generation != getattr(self, "_migration_generation", 0):
+                return
             if not self.controls.preferences.save(replace(self.controls.preferences.options, **changes)):
                 self.set_error("无法保存迁移设置")
                 dialog.reject()
@@ -703,7 +810,11 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
 
+        generation = getattr(self, "_migration_generation", 0)
+
         def commit_history():
+            if generation != getattr(self, "_migration_generation", 0):
+                return
             try:
                 import_bailong_history(Path(path), client.history_path)
                 client.history = read_history(client.history_path)
