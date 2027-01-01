@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from datetime import datetime
 from PySide6.QtGui import QFontDatabase
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
+from PySide6.QtWidgets import QApplication, QMenu
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pet_v01 import Pet
 from motion import MotionPack
@@ -32,7 +32,8 @@ with TemporaryDirectory() as tmp, patch("care.system_busy", return_value=False),
             care = pet.controls.care
             menu = QMenu()
             pet.populate_menu(menu)
-            assert "记忆与日记" in [a.text() for a in menu.actions()]
+            group = next(a for a in menu.actions() if a.text() == "互动与陪伴").menu()
+            assert "记忆与日记" in [a.text() for a in group.actions()]
             dialog = BookDialog(pet)
             dialog.show()
             app.processEvents()
@@ -67,12 +68,13 @@ with TemporaryDirectory() as tmp, patch("care.system_busy", return_value=False),
             assert pet.action == "wave_both" and "特别日子" in pet.reaction_bubble.text()
             assert pet.companion.snapshot.total_interactions == before
             assert care.next_invite > care.plan.clock() + 5390
-            with patch.object(QMessageBox, "question",return_value=QMessageBox.No):
-                dialog.clear_book()
-                assert pet.book.data["days"]
-            with patch.object(QMessageBox, "question",return_value=QMessageBox.Yes):
-                dialog.clear_book()
-                assert pet.book.data == empty() and not care.timer.isActive()
+            dialog.open_current()
+            dialog.clear_book()
+            dialog._confirm.cancel_btn.click()
+            assert pet.book.data["days"]
+            dialog.clear_book()
+            dialog._confirm.confirm_btn.click()
+            assert pet.book.data == empty() and not care.timer.isActive()
         finally:
             pet.close()
 print("PASS menu, preferences, restart, mood, diary, full screen, grace, invitation, points, decline and clear")

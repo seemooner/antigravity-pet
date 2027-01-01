@@ -7,6 +7,10 @@ from PySide6.QtWidgets import QApplication, QMenu
 from test_placement import PetFixture, Screen
 
 
+def position(menu):
+    return next(a for a in menu.actions() if a.text() == "贴边与位置").menu()
+
+
 class MultiScreenTests(PetFixture):
     def test_menu_and_move(self):
         p = self.pet
@@ -19,15 +23,16 @@ class MultiScreenTests(PetFixture):
             menus = [QMenu(), QMenu()]
             for tray, menu in enumerate(menus):
                 p.populate_menu(menu, from_tray=bool(tray))
-                self.assertEqual(sum(a.isSeparator() for a in menu.actions()), 3)
-                self.assertEqual(len(menu.findChildren(QMenu, options=Qt.FindDirectChildrenOnly)), 4)
-                choices = [a for a in menu.actions() if a.text().startswith("移至 ")]
+                self.assertEqual(sum(a.isSeparator() for a in menu.actions()), 2)
+                self.assertEqual(len(menu.findChildren(QMenu, options=Qt.FindDirectChildrenOnly)), 5)
+                location = position(menu)
+                choices = [a for a in location.actions() if a.text().startswith("移至 ")]
                 self.assertEqual(len(set(a.text() for a in choices)), 4)
             p.dock_sides = ()
             menu = QMenu()
             p.populate_menu(menu)
             self.assertEqual(sum(a.isSeparator() for a in menu.actions()), 2)
-            self.assertEqual(sum(a.text().startswith("移至 ") for a in menu.actions()), 4)
+            self.assertEqual(sum(a.text().startswith("移至 ") for a in position(menu).actions()), 4)
             p.hide()
             choices[1].trigger()
             self.assertTrue(p.isVisible())
@@ -75,7 +80,7 @@ class MultiScreenTests(PetFixture):
                 QTest.keyClick(p, Qt.Key_R)
                 menu = QMenu()
                 p.populate_menu(menu, from_tray=True)
-                self.assertNotIn("停靠右侧", [a.text() for a in menu.actions()])
+                self.assertNotIn("停靠右侧", [a.text() for a in position(menu).actions()])
                 p.drop_target = "right", self.screen
                 p.update_frame()
                 self.assertIsNone(p.dock)

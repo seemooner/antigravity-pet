@@ -170,3 +170,18 @@ class Alerts(unittest.TestCase):
             self.assertIsNone(alerts.consume(client, "A"))
             client.state.groups["A"] = (Bucket("5h", .1, now + timedelta(hours=5)),)
             self.assertIn("5h", alerts.consume(client, "A"))
+
+
+from test_placement import PetFixture
+
+
+class MenuAlertTests(PetFixture):
+    def test_nested_alert(self):
+        from PySide6.QtWidgets import QMenu
+        root = menu = QMenu()
+        self.pet.populate_menu(menu)
+        for label in ("互动与陪伴", "作息与关怀"):
+            menu = next(a for a in menu.actions() if a.text() == label).menu()
+        action = next(a for a in menu.actions() if a.text() == "额度不足与恢复提醒")
+        action.trigger()
+        self.assertTrue(self.prefs.quota_alerts)

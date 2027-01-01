@@ -175,7 +175,8 @@ class Care:
         self.plan.reset_activity()
 
     def add_menu(self, root):
-        menu = root.addMenu("作息与关怀")
+        from star_card_style import style_menu
+        menu = style_menu(root.addMenu("作息与关怀"), self.controls.preferences.options.theme)
         opts = self.controls.preferences.options
         menu.addAction(("关闭" if opts.greetings else "开启") + "分时问候",
                        lambda: self.save(greetings=not opts.greetings))

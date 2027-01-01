@@ -77,7 +77,9 @@ class PointerTests(PetFixture):
         self.controls.appearance_menu(menu)
         with patch("wardrobe.Wardrobe") as dialog:
             self.controls.open_wardrobe()
-            menu.findChild(QMenu).actions()[0].trigger()
+            appearance = next(a for a in menu.actions() if a.text() == "外观").menu()
+            self.assertEqual(appearance.actions()[0].text(), "星穹衣橱…")
+            appearance.actions()[0].trigger()
             dialog.return_value.exec.side_effect = self.controls.open_wardrobe
             self.app.processEvents()
             dialog.assert_called_once()

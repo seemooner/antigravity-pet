@@ -25,7 +25,7 @@ import global_hotkeys as hotkeys
 from pet_preferences import ACTIVITY_LEVELS, PET_SIZES, REFRESH_MINUTES
 from preferences_import import adapt_legacy_settings, preview_preferences
 from quota_history import read_history
-from star_card_style import StyledCheckBox, StyledComboBox, card_style, menu_style, tray_icon
+from star_card_style import StyledCheckBox, StyledComboBox, card_style, menu_style, style_menu, tray_icon
 
 
 IMPORT_LABELS = {
@@ -881,10 +881,7 @@ class DesktopControls:
             self.tray = QSystemTrayIcon(tray_icon(), pet)
             self.tray.setToolTip(pet.windowTitle())
             self.menu = QMenu(pet)
-            self.menu.setAttribute(Qt.WA_TranslucentBackground)
-            self.menu.setWindowFlag(Qt.FramelessWindowHint)
-            self.menu.setWindowFlag(Qt.NoDropShadowWindowHint)
-            self.menu.setStyleSheet(menu_style(preferences.options.theme))
+            style_menu(self.menu, preferences.options.theme)
             self.menu.aboutToShow.connect(self.refresh_menu)
             self.tray.setContextMenu(self.menu)
             self.tray.activated.connect(self.tray_activated)
@@ -933,8 +930,11 @@ class DesktopControls:
             self.trigger_quick_action(name)
 
     def refresh_menu(self):
+        if self.menu is None:
+            return
         # QMenu.clear() drops the actions, but nested menus remain children.
         for child in self.menu.findChildren(QMenu, options=Qt.FindDirectChildrenOnly):
+            child.close()
             child.setParent(None)
             child.deleteLater()
         self.menu.clear()
@@ -1025,7 +1025,7 @@ class DesktopControls:
     def appearance_menu(self, parent):
         menu = parent.addMenu("外观")
         options = self.preferences.options
-        menu.setStyleSheet(menu_style(options.theme))
+        style_menu(menu, options.theme)
         menu.setEnabled(self._settings is None or not self._settings.isVisible())
 
         menu.addAction("星穹衣橱…", self.open_wardrobe)

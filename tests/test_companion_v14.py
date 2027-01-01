@@ -274,8 +274,9 @@ class CompanionDialogAndIntegrationTests(unittest.TestCase):
                 seq = lambda m: ["---" if a.isSeparator() else a.text() for a in m.actions()]
                 self.assertEqual(seq(right_menu), seq(tray_menu))
                 items = seq(right_menu)
-                self.assertEqual(items.count("---"), 3)
-                self.assertIn("陪伴纪念", items)
+                interaction = next(a for a in right_menu.actions() if a.text() == "互动与陪伴").menu()
+                self.assertEqual(items.count("---"), 2)
+                self.assertIn("陪伴纪念", seq(interaction))
 
                 # Qt.Key_M opens CompanionDialog.
                 QTest.keyClick(pet, Qt.Key_M)

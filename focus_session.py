@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QSpinBox
 from action_state import Phase
 from companion_personal import ReactionBubble
 from focus_store import FocusStore
-from star_card_style import card_style, menu_style
+from star_card_style import card_style, style_menu
 
 
 class Countdown:
@@ -260,10 +260,7 @@ class FocusSession(QObject):
 
     def add_menu(self, parent, theme):
         menu = parent.addMenu("专注陪伴")
-        menu.setAttribute(Qt.WA_TranslucentBackground)
-        menu.setWindowFlag(Qt.FramelessWindowHint)
-        menu.setWindowFlag(Qt.NoDropShadowWindowHint)
-        menu.setStyleSheet(menu_style(theme))
+        style_menu(menu, theme)
         status = menu.addAction("")
         status.setEnabled(False)
         today = menu.addAction("")

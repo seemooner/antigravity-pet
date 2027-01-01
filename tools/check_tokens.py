@@ -1,10 +1,12 @@
 from dataclasses import replace
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import time
 from PySide6.QtCore import QTimer, QEventLoop
 from PySide6.QtWidgets import QApplication,QMenu
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tests"))
 from pet_v01 import Pet
 from pet_preferences import Preferences
 from motion import MotionPack
@@ -29,11 +31,19 @@ app.setQuitOnLastWindowClosed(False)
 out=Path(sys.argv[2])
 out.mkdir(exist_ok=True,parents=True)
 pet=Pet(MotionPack(sys.argv[1]),preferences=Preferences(out/'prefs.ini'))
+fixture_tmp = TemporaryDirectory()
 try:
+    from token_panel import TokenDialog
+    from test_token_cache import fixture
+    pet.controls.tokens = TokenDialog(pet)
+    source = Path(fixture_tmp.name).resolve()
+    fixture(source / "one.db", seconds=int(time.time()))
+    pet.controls.tokens.folder = source
     pet.show()
     menu=QMenu()
     pet.populate_menu(menu)
-    next(a for a in menu.actions() if a.text()=="Token 统计").trigger()
+    stats = next(a for a in menu.actions() if a.text()=="额度与统计").menu()
+    next(a for a in stats.actions() if a.text()=="Token 统计").trigger()
     dialog=pet.controls.tokens
     ready()
     assert dialog.data and dialog.table.rowCount()==7,dialog.status.text()
@@ -50,12 +60,14 @@ try:
     dialog.span.setCurrentIndex(2)
     dialog.hide()
     pet.preferences.options=replace(pet.preferences.options,theme='light')
-    dialog.folder=out/'missing'
+    (source / "broken.db").write_bytes(b"invalid")
     pet.controls.refresh_menu()
-    next(a for a in pet.controls.menu.actions() if a.text()=="Token 统计").trigger()
+    stats = next(a for a in pet.controls.menu.actions() if a.text()=="额度与统计").menu()
+    next(a for a in stats.actions() if a.text()=="Token 统计").trigger()
     ready()
     assert dialog.data is data and "保留" in dialog.status.text()
     dialog.grab().save(str(out/'light.png'))
     print(app.platformName(),data['unique'],len(data['daily']),"days; menu, tray, totals and recovery passed")
 finally:
     pet.close()
+    fixture_tmp.cleanup()

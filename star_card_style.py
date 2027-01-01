@@ -745,6 +745,15 @@ def _menu_arrow_url(theme):
     return target.as_posix()
 
 
+def style_menu(menu, theme):
+    menu.setStyleSheet(menu_style(theme))
+    menu.setAttribute(Qt.WA_TranslucentBackground)
+    menu.setWindowFlags(menu.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+    # Retain the QAction wrapper while PySide transfers submenu ownership.
+    menu._owner_action = menu.menuAction()
+    return menu
+
+
 def menu_style(theme):
     _, surface, border, ink, muted, violet, _, _ = PALETTES[theme]
     tok = TOKENS[theme]

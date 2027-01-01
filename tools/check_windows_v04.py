@@ -45,13 +45,16 @@ def run(window, profile, resumed):
     panel.detail.hide()
     controls.refresh_menu()
     actions = {action.text(): action for action in controls.menu.actions()}
-    for text in ("查看额度", "查阅星盘", "手动动作", "桌宠设置", "找回桌宠", "隐藏桌宠", "退出桌宠"):
+    for group, names in (("额度与统计", ("查看额度", "查阅星盘")), ("互动与陪伴", ("手动动作",)),
+                         ("贴边与位置", ("找回桌宠",))):
+        assert set(names) <= {a.text() for a in actions[group].menu().actions()}
+    for text in ("桌宠设置", "隐藏桌宠", "退出桌宠"):
         assert text in actions
     actions["隐藏桌宠"].trigger()
     assert not window.isVisible() and controls.tray.isVisible()
     controls.refresh_menu()
     actions = {action.text(): action for action in controls.menu.actions()}
-    actions["找回桌宠"].trigger()
+    next(a for a in actions["贴边与位置"].menu().actions() if a.text() == "找回桌宠").trigger()
     assert window.isVisible() and window.timer.isActive()
     actions["桌宠设置"].trigger()
     dialog = controls.settings

@@ -14,7 +14,8 @@ from pet_preferences import Preferences
 def select(label):
     menu = QMenu()
     pet.populate_menu(menu)
-    parent = next(a for a in menu.actions() if a.text() == "作息与关怀")
+    group = next(a for a in menu.actions() if a.text() == "互动与陪伴").menu()
+    parent = next(a for a in group.actions() if a.text() == "作息与关怀")
     next(a for a in parent.menu().actions() if a.text() == label).trigger()
 
 

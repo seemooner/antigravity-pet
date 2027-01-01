@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from unittest.mock import patch
 
-from PySide6.QtCore import QEventLoop, QTimer, Qt
+from PySide6.QtCore import QEvent, QEventLoop, QTimer, Qt
 from PySide6.QtWidgets import QApplication, QMenu
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -53,14 +53,29 @@ with TemporaryDirectory() as tmp:
         before = pet.companion.snapshot.total_interactions
         assert not session.alarm.isActive()
         pet.controls.menu = menu
+        pet.controls.refresh_menu()
         for _ in range(40):
+            old = menu.findChildren(QMenu)
+            focus = item(menu, "专注陪伴").menu()
+            tick = focus.findChild(QTimer)
+            assert len(old) == 7 and tick
+            destroyed = []
+            for obj in [*old, tick]:
+                obj.destroyed.connect(lambda *_: destroyed.append(1))
             pet.controls.refresh_menu()
-        wait(50)
-        children = menu.findChildren(QMenu, options=Qt.FindDirectChildrenOnly)
-        assert len(children) == 4, len(children)
-        print("PASS 40 tray rebuilds, four live submenus")
+            app.sendPostedEvents(None, QEvent.DeferredDelete)
+            assert len(destroyed) == 8
+        group = item(menu, "互动与陪伴").menu()
+        care = item(group, "作息与关怀").menu()
+        item(care, "关怀静音 1 小时").trigger()
+        care.aboutToShow.emit()
+        item(care, "恢复关怀提醒").trigger()
+        assert not pet.controls.care.plan.mute_until
+        print("PASS 40 rebuilds, 280 menus and 40 timers destroyed, mute toggled")
         sub = submenu(pet, menu, False)
-        item(sub, "专注 25 分钟").trigger()
+        with patch.object(session, "command", wraps=session.command) as command:
+            item(sub, "专注 25 分钟").trigger()
+            command.assert_called_once_with(session.state.start, "专注", 25)
         assert session.alarm.isActive()
         pet.ambient_enabled = True
         with patch.object(pet, "follow_pointer", return_value=None) as follow:
