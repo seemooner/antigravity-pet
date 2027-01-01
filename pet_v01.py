@@ -1529,7 +1529,18 @@ def main():
     checks.add_argument("--wardrobe-report", type=Path, help="Exercise every costume on a native window")
     checks.add_argument("--wardrobe-trial", type=Path, help="Isolated two-hour wardrobe soak")
     parser.add_argument("--trial-seconds", type=int, choices=(3600, 7200), default=7200)
+    checks.add_argument("--import-wardrobe-pack", type=Path)
+    parser.add_argument("--import-report", type=Path)
+    parser.add_argument("--probe-wardrobe-removal", action="store_true")
     args = parser.parse_args()
+    if args.import_wardrobe_pack:
+        if not (args.preferences and args.import_report and args.pack):
+            parser.error("isolated preferences, report and base pack required")
+        from wardrobe_pack import import_report
+        app = QApplication(sys.argv[:1])
+        return import_report(args, Pet, Preferences)
+    if args.import_report or args.probe_wardrobe_removal:
+        parser.error("import mode required")
     if args.wardrobe_report or args.wardrobe_trial:
         if not args.preferences or args.preferences.exists():
             parser.error("wardrobe check requires a fresh isolated preferences path")

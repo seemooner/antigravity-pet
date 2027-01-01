@@ -1015,9 +1015,15 @@ class DesktopControls:
                 return
             from wardrobe import Wardrobe
             dialog = Wardrobe(self.pet)
+            self._wardrobe_dialog = dialog
             try:
                 dialog.exec()
             finally:
+                if getattr(dialog, "job", None):
+                    dialog.job.cancel.set()
+                    dialog.worker.shutdown()
+                    dialog.job.close()
+                self._wardrobe_dialog = None
                 dialog.deleteLater()
         finally:
             self._wardrobe_open = False

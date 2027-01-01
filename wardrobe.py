@@ -5,10 +5,10 @@ import json
 from math import exp, tanh
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QSize, QRectF
+from PySide6.QtCore import Qt, QSize, QRectF, QTimer
 from PySide6.QtGui import QImage, QPainter, QPixmap, QIcon
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QVBoxLayout, QPushButton,
-                              QToolButton, QSizePolicy, QLabel, QButtonGroup, QMessageBox)
+                              QToolButton, QSizePolicy, QLabel, QButtonGroup, QMessageBox, QFileDialog)
 from diagnostics import FROZEN, MANIFEST, digest
 from motion import MotionPack, FrameBuffer
 from pet_preferences import COSTUMES
@@ -392,11 +392,6 @@ class Wardrobe(QDialog):
             b.setIconSize(QSize(128, 128))
             b.setFocusPolicy(Qt.StrongFocus)
             self.group.addButton(b, i)
-            try:
-                image = card_image(pet, key)
-                b.setIcon(QIcon(QPixmap.fromImage(image)))
-            except RESOURCE_ERRORS:
-                self.disable_costume(i)
             b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             b.setMinimumWidth(146)
             cards.addWidget(b, 1)
@@ -421,17 +416,130 @@ class Wardrobe(QDialog):
         self.notice.setWordWrap(True)
         self.notice.setTextFormat(Qt.PlainText)
         layout.addWidget(self.notice)
-        self.preview(COSTUMES.index(pet.costume))
+        self.missing = set()
+        self.pending_close = False
+        self.job = None
+        self.poll = QTimer(self)
+        self.poll.timeout.connect(self.finish_update)
+        self.import_btn = QPushButton("导入造型包…")
+        self.remove_btn = QPushButton("移除外部造型…")
+        self.import_btn.clicked.connect(self.import_pack)
+        self.remove_btn.clicked.connect(self.remove_pack)
+        actions = QHBoxLayout()
+        actions.addWidget(self.import_btn)
+        actions.addWidget(self.remove_btn)
+        actions.addStretch()
+        layout.addLayout(actions)
+        self.reload_cards()
         if not any(b.isEnabled() for b in self.group.buttons()):
             cancel.setFocus()
+
+    def external(self):
+        try:
+            return paths.active(paths.user_wardrobe_root(self.pet.preferences), ROOT)
+        except RESOURCE_ERRORS:
+            return {}
+
+    def reload_cards(self):
+        self.unavailable.clear()
+        self.missing.clear()
+        for i, key in enumerate(COSTUMES):
+            button = self.group.button(i)
+            button.setText(LABELS[i])
+            button.setEnabled(True)
+            button.setAccessibleName(LABELS[i])
+            button.setToolTip("")
+            try:
+                image = card_image(self.pet, key)
+                button.setIcon(QIcon(QPixmap.fromImage(image)))
+            except RESOURCE_ERRORS as error:
+                if isinstance(error, FileNotFoundError):
+                    self.missing.add(i)
+                button.setIcon(QIcon())
+                self.disable_costume(i)
+        self.remove_btn.setVisible(bool(self.external()))
+        self.preview(COSTUMES.index(self.pet.costume))
+
+    def import_pack(self):
+        if self.job:
+            self.job.cancel.set()
+            return
+        path, _ = QFileDialog.getOpenFileName(self, "导入造型包", "", "造型包 (*.zip)",
+                                                 options=QFileDialog.DontResolveSymlinks)
+        if path:
+            self.start_update(Path(path))
+
+    def remove_pack(self):
+        keys = self.external()
+        if self.job or not keys:
+            return
+        if QMessageBox.question(self, "移除外部造型", "移除全部已导入造型？正在使用的外部造型将切回星穹礼服。",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) == QMessageBox.Yes:
+            self.start_update(None, tuple(keys))
+
+    def start_update(self, archive, remove=()):
+        from wardrobe_pack import Update
+        from concurrent.futures import ThreadPoolExecutor
+        if self.job:
+            return
+        try:
+            trusted = trusted_assets(self.pet) if archive else None
+        except RESOURCE_ERRORS:
+            self.notice.setText("缺少可信造型清单，无法导入。")
+            return
+        self.job = Update(paths.user_wardrobe_root(self.pet.preferences), ROOT,
+                          trusted, self.pet.base_pack.path.parent)
+        self.generation = getattr(self.pet, "_wardrobe_generation", 0) + 1
+        self.pet._wardrobe_generation = self.generation
+        for control in [self.match, self.apply, self.remove_btn, *self.group.buttons()]:
+            control.setEnabled(False)
+        self.notice.setText("正在验证造型包…" if archive else "正在移除…")
+        self.import_btn.setText("取消操作")
+        self.worker = ThreadPoolExecutor(max_workers=1)
+        self.future = self.worker.submit(self.job.prepare, archive, remove)
+        self.poll.start(60)
+
+    def finish_update(self):
+        if not self.future.done():
+            return
+        self.poll.stop()
+        self.worker.shutdown()
+        job, self.job = self.job, None
+        try:
+            self.future.result()
+            if self.generation != self.pet._wardrobe_generation or getattr(self.pet, "closing", False):
+                job.cancel.set()
+            job.commit(self.pet)
+            text = "造型包已更新"
+        except InterruptedError:
+            text = "操作已取消"
+        except RuntimeError:
+            text = "恢复失败，请检查造型及设置"
+        except Exception:
+            text = "更新失败，请检查造型包版本、文件占用或写入权限。"
+        self.import_btn.setText("导入造型包…")
+        self.match.setEnabled(True)
+        self.remove_btn.setEnabled(True)
+        self.reload_cards()
+        self.notice.setText(text)
+        if self.pending_close:
+            self.reject()
+
+    def done(self, result):
+        if self.job:
+            self.pending_close = True
+            self.job.cancel.set()
+            return
+        super().done(result)
 
     def disable_costume(self, i):
         self.unavailable.add(i)
         button = self.group.button(i)
-        name = f"{LABELS[i]} · 不可用"
-        button.setText(name)
+        reason = "未安装造型包" if i in self.missing else "资源损坏"
+        name = f"{LABELS[i]} · {reason}"
+        button.setText(LABELS[i] + (" · 未安装" if i in self.missing else " · 损坏"))
         button.setAccessibleName(name)
-        button.setToolTip("缩略图或造型资源缺失、损坏。")
+        button.setToolTip(reason)
         button.setEnabled(False)
 
     def preview(self, i, *, move_focus=True):
@@ -451,8 +559,11 @@ class Wardrobe(QDialog):
         if focus and move_focus:
             focus.setFocus()
         self.heading.setText(f"当前试穿 · {LABELS[current]}")
-        names = "、".join(LABELS[index] for index in sorted(self.unavailable))
-        self.notice.setText(f"{names} 的造型资源不可用。" if names else "")
+        notices = []
+        for label, indices in (("未安装造型包", self.missing), ("资源损坏", self.unavailable - self.missing)):
+            if indices:
+                notices.append(label + " · " + "、".join(LABELS[i] for i in sorted(indices)))
+        self.notice.setText("  ".join(notices))
         self.style_for(COSTUMES[current])
 
     def style_for(self, key):
@@ -488,6 +599,10 @@ class Wardrobe(QDialog):
             self.heading.setText("保存失败，请重试或取消试穿")
 
     def reject(self):
+        if self.job:
+            self.pending_close = True
+            self.job.cancel.set()
+            return
         options = self.pet.preferences.options
         if not wear(self.pet, options.costume, options.match_colors):
             fallback = options.costume != "original" and wear(self.pet, "original", options.match_colors)
