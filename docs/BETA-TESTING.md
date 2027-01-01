@@ -4,6 +4,19 @@
 
 ---
 
+## 2.7 候选版离线造型包
+
+在同一发布页选 Core 本体 `AntigravityPet-2.7.0-Core-Setup-x64.exe` 和可选的 `AntigravityPet-WardrobePack-v1.zip`，或直接选完整安装包 `AntigravityPet-2.7.0-Setup-x64.exe`。下载后在 PowerShell 运行以下命令，将每个文件的 SHA-256 与发布页对应值逐一核对。缺少校验值或不一致时请暂停安装和导入。
+
+```powershell
+Get-FileHash -Algorithm SHA256 .\AntigravityPet-2.7.0-Core-Setup-x64.exe
+Get-FileHash -Algorithm SHA256 .\AntigravityPet-WardrobePack-v1.zip
+```
+
+退出旧版后安装。干净安装 Core 时可用星穹礼服，另外四套显示未安装。在「外观 → 星穹衣橱 → 导入造型包…」选择原 ZIP，无需解压。确认五套均可试穿，再点「应用造型」。单套 ZIP 仅更新相应造型。每套均按当前程序的哈希校验，版本不同但文件哈希一致时仍可复用。内置造型优先，损坏时自动尝试兼容的外部造型。
+
+「移除外部造型…」会要求确认。当前使用的外部造型会切回星穹礼服。卸载仍会保留 `%LOCALAPPDATA%\AntigravityPet\wardrobe`。如需清除外部造型，请先在衣橱移除再卸载。
+
 ## 1. 安装包校验与未签名提示
 
 正式开放公测后，Windows x64 安装包将通过 GitHub `Pre-release` 发布（文件命名形如 `AntigravityPet-<版本>-Setup-x64.exe`，仅面向当前 Windows 用户安装，不要求管理员权限）。

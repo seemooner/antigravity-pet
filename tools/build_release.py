@@ -77,16 +77,29 @@ def verify_iscc(path):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--iscc")
-    iscc = resolve_iscc(parser.parse_args().iscc)
+    parser.add_argument("--mode", choices=("split", "full"), default="split")
+    parser.add_argument("--release")
+    parser.add_argument("--out-dir", type=Path)
+    args = parser.parse_args()
+    iscc = resolve_iscc(args.iscc)
     verify_iscc(iscc)
+    destination = args.out_dir.resolve() if args.out_dir else None
     os.chdir(root)
     sys.path.insert(0, str(root))
     from diagnostics import VERSION
-    from tools import build_manifest, collect_runtime_notices
-    assert re.fullmatch(r"\d+\.\d+\.\d+",VERSION)
+    from tools import build_manifest, collect_runtime_notices, build_wardrobe_pack
+    VERSION = args.release or VERSION
+    split = args.mode == "split"
+    layout = "core-v1" if split else "wardrobe-v1"
+    if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", VERSION):
+        parser.error("expected numeric release x.y.z")
+    profile = build_manifest.profile_for(VERSION, layout)
+    name = f"AntigravityPet-{VERSION}" + ("-Core" if split else "") + "-Setup-x64"
     ver=tuple(map(int,VERSION.split(".")))+(0,)
-    out=root/"out"/("release-"+VERSION)
-    out.mkdir(exist_ok=True)
+    out = destination or root / "out" / ("release-" + VERSION) / args.mode
+    if out.is_relative_to((root / "out/release-2.6.0").resolve()) or (out.exists() and any(out.iterdir())):
+        parser.error("use a new or empty release directory")
+    out.mkdir(parents=True, exist_ok=True)
     def run(*cmd):
         subprocess.run(cmd,check=True)
     base=root/"out/v184-final/package/AntigravityPet/assets"
@@ -102,20 +115,47 @@ def main():
         run(sys.executable,"-m","PyInstaller","--onedir","--windowed","--noupx","--name","AntigravityPet","--distpath",tmp/"dist","--workpath",tmp/"build","--specpath",tmp,"--icon",icon,"--version-file",info,"--add-data",str(icon)+";branding","--collect-data","tzdata",root/"pet_v01.py")
         app=tmp/"dist/AntigravityPet"
         assets=app/"assets"
-        shutil.copytree(base,assets)
-        run(sys.executable,"tools/compact_wardrobe.py",base,assets)
-        shutil.copytree(root/"out/v19-poses",assets/"v19-poses")
+        assets.mkdir()
+        for filename in build_manifest.ASSET_SPEC["base_files"]:
+            shutil.copyfile(base / filename, assets / filename)
+        compact = tmp / "compact" if split else assets
+        run(sys.executable, "tools/compact_wardrobe.py", base, compact)
+        (compact / "v19-poses").mkdir()
+        for i in range(4):
+            shutil.copyfile(root / f"out/v19-poses/{i}.png", compact / f"v19-poses/{i}.png")
+        if split:
+            archive = build_wardrobe_pack.build(compact, out)
         collect_runtime_notices.main(app/"notices")
         shutil.copyfile("packaging/ORIGINAL-LICENSE.txt",app/"notices/ORIGINAL-LICENSE.txt")
-        (app/"build.json").write_text(json.dumps(build_manifest.snapshot(assets,VERSION,"wardrobe-v1"),indent=2,sort_keys=True),encoding="utf8")
+        (app/"build.json").write_text(json.dumps(build_manifest.snapshot(assets, VERSION, layout, wardrobe_root=compact),indent=2,sort_keys=True),encoding="utf8")
         run(app/"AntigravityPet.exe","--self-test-report",out/"self.json")
         report=json.loads((out/"self.json").read_text())
-        profile=build_manifest.profile_for(VERSION,"wardrobe-v1")
         expected=dict(version=VERSION,status="ok",tracks=profile["tracks"],frames=profile["frames"],
                       canvas=build_manifest.ASSET_SPEC["canvas"],pose_map=True)
         if any(report.get(key)!=value for key,value in expected.items()):
             raise RuntimeError("Unexpected motion pack in release self-test")
-        run_verified_iscc(iscc, "/Q", "/DRelease="+VERSION, "/DPayload="+str(app), "/O"+str(out), "installer/AntigravityPet.iss")
+        probe = tmp / "probe"
+        probe.mkdir()
+        if split:
+            run(app / "AntigravityPet.exe", "--import-wardrobe-pack", archive,
+                "--preferences", probe / "import.ini", "--import-report", probe / "import.json")
+            shutil.copyfile(probe / "import.json", out / "import.json")
+            result = json.loads((out / "import.json").read_text())
+            if any(result["before"][key] != "missing" or result["after"][key] != "external"
+                   for key in build_wardrobe_pack.STYLES):
+                raise RuntimeError("Unexpected external wardrobe sources")
+        run(app / "AntigravityPet.exe", "--wardrobe-report", out / "wardrobe.json",
+            "--preferences", probe / "trial.ini", "--demo-quota")
+        result = json.loads((out / "wardrobe.json").read_text())
+        costumes = {"original", *build_wardrobe_pack.STYLES}
+        if (result["version"] != VERSION or result["backend"] != "windows"
+                or {row["costume"] for row in result["rows"]} != costumes
+                or len(result["rows"]) != len(costumes) * profile["tracks"]):
+            raise RuntimeError("Incomplete wardrobe sweep")
+        run_verified_iscc(iscc, "/Q", "/DRelease="+VERSION, "/DOutputName="+name,
+                          "/DPayload="+str(app), "/O"+str(out), "installer/AntigravityPet.iss")
+        if destination:
+            app.rename(out / "Payload")
 
 
 if __name__ == "__main__":

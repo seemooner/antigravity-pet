@@ -22,6 +22,21 @@ class ToolchainTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, PATH=os.pathsep.join(
             ["", ".", str(Path.cwd()), str(self.external.parent)])))
 
+    def test_split_default_and_full_preserve_existing_outputs(self):
+        out = self.local.parent / "candidate"
+        out.mkdir()
+        marker = out / "keep"
+        marker.write_bytes(b"old")
+        for mode in ([], ["--mode", "full"]):
+            args = ["build_release", "--release", "2.7.0", "--out-dir", str(out), *mode]
+            with patch.object(sys, "argv", args), patch.object(build, "resolve_iscc"), \
+                 patch.object(build, "verify_iscc"), patch.object(os, "chdir"), \
+                 patch.object(sys, "path", sys.path.copy()), patch.object(subprocess, "run") as run, \
+                 patch.object(sys, "stderr"), self.assertRaises(SystemExit):
+                build.main()
+            run.assert_not_called()
+            self.assertEqual(marker.read_bytes(), b"old")
+
     def test_priority_and_spaces(self):
         self.external.touch()
         self.assertEqual(build.resolve_iscc(), self.external)

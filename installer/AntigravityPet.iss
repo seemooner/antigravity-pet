@@ -1,4 +1,7 @@
-﻿[Setup]
+﻿#ifndef OutputName
+#define OutputName "AntigravityPet-" + Release + "-Setup-x64"
+#endif
+[Setup]
 AppId=seemooner.AntigravityPet
 AppName=Antigravity Pet
 AppVersion={#Release}
@@ -19,7 +22,7 @@ WizardStyle=modern
 SetupIconFile=..\branding\antigravity.ico
 UninstallDisplayIcon={app}\AntigravityPet.exe
 UninstallDisplayName=Antigravity Pet
-OutputBaseFilename=AntigravityPet-{#Release}-Setup-x64
+OutputBaseFilename={#OutputName}
 Compression=zip/1
 SolidCompression=no
 InfoBeforeFile=Notice.txt
