@@ -67,6 +67,7 @@ class Pet(QWidget):
         self.costume_timer.timeout.connect(self.update)
         self.costume_start = None
         self.costume = "original"
+        self.costume_source = None
         self.costume_accent = None
         self.trace = trace
         self.paint_samples = None
@@ -616,7 +617,8 @@ class Pet(QWidget):
             moved = key != self.pose_key
             if moved:
                 gaze = None if render_action == "tail_glance" else self.life.gaze
-                self.pose_image = draw(None, 1, render_action, phase, STYLES[self.costume], gaze, self.life)
+                self.pose_image = draw(None, 1, render_action, phase, STYLES[self.costume], gaze, self.life,
+                                       prepared=getattr(self, "costume_layers", None))
                 self.pose_key = key
             image = self.pose_image
             frame_pose = (render_action, phase)

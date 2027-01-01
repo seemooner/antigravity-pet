@@ -21,22 +21,30 @@ def version(value):
     return value if isinstance(value, str) and re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,5}){2,3}", value) else "unknown"
 
 
-def manifest():
+def _manifest():
     if not diagnostics.FROZEN:
-        return "source_mode", 0
+        return "source_mode", 0, "source_mode"
     try:
         data = json.loads(read_limited(diagnostics.MANIFEST), object_pairs_hook=unique)
+        if isinstance(data, dict) and data.get("asset_layout") == "core-v1" and version(data.get("version")) != "unknown":
+            from costume_paths import anchors
+            anchors(data)
+            return "ok", 3, "core-v1"
         if (isinstance(data, dict) and version(data.get("version")) != "unknown"
                 and data.get("asset_layout") in ("wardrobe-v1", "motion-v3", "motion-v2", "motion-v1")
                 and isinstance(data.get("assets"), dict) and data["assets"]
                 and all(isinstance(v, str) and re.fullmatch("[a-fA-F0-9]{64}", v)
                         for v in data["assets"].values())):
-            return "ok", len(data["assets"])
+            return "ok", len(data["assets"]), data["asset_layout"]
     except FileNotFoundError:
-        return "missing", 0
+        return "missing", 0, "unknown"
     except (ValueError, OSError, RecursionError):
         pass
-    return "invalid", 0
+    return "invalid", 0, "unknown"
+
+
+def manifest():
+    return _manifest()[:2]
 
 
 def window_state(c):
@@ -73,13 +81,20 @@ def collect(c):
             _, code = manager.errors.get(name, (None, None))
             if type(code) is int and -1 <= code <= 65535:
                 errors.append(f"{name}:{code}")
-    status, count = manifest()
+    status, count, layout = _manifest()
+    try:
+        from costume_paths import ROOT, active, user_wardrobe_root
+        indexed_external = len(active(user_wardrobe_root(prefs), ROOT))
+    except (ValueError, OSError):
+        indexed_external = 0
     sessions = store.data["total_sessions"]
     return dict(
         app_version=version(diagnostics.VERSION), runtime_mode="frozen" if diagnostics.FROZEN else "source",
         python=".".join(map(str, sys.version_info[:3])), qt_binding=version(PySide6.__version__),
         windows=".".join(map(str, sys.getwindowsversion()[:3])) if sys.platform == "win32" else "unknown",
-        manifest=status, asset_count=count, screen_count=len(screens), screens=screens,
+        manifest=status, asset_count=count, asset_layout=layout,
+        verified_costumes_cached=1 + len(getattr(pet, "_verified_costumes", {})),
+        external_costumes_indexed=indexed_external, screen_count=len(screens), screens=screens,
         window_state=window_state(c), theme=choice(options.theme, CHOICES["theme"]),
         costume=choice(pet.costume, CHOICES["costume"]), pet_size=choice(options.pet_size, CHOICES["pet_size"]),
         companion="recovered_corrupt" if pet.companion.recovered_from_corrupt else "ok",

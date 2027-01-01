@@ -47,11 +47,11 @@ _prepared = {}
 
 def _atlas_state(path):
     stat = path.stat()
-    return path, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    return path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
-def layers(s, *, atlas=None, state=None):
-    path = root / f'{s}.png'
+def layers(s, *, atlas=None, state=None, atlas_path=None, source=None, publish=True):
+    path = atlas_path or root / f'{s}.png'
     current = _atlas_state(path)
     if state is not None and current != state:
         raise ValueError("Costume atlas changed during refresh")
@@ -64,7 +64,8 @@ def layers(s, *, atlas=None, state=None):
     built = _layers_from_image(s, atlas)
     if _atlas_state(path) != current:
         raise ValueError("Costume atlas changed during refresh")
-    _prepared[s] = current, built
+    if publish:
+        _prepared[s] = current, built, source
     return built
 
 
@@ -196,10 +197,10 @@ def limb(p,s,side,sh,el,wr,spread,angle,lag):
     p.setPen(pen(ink,1.1));p.setBrush(C(palette[3]));p.drawRoundedRect(QRectF(-r,-5,2*r,6),2,2)
     p.setPen(pen('#ffeac1',1));p.drawLine(V(-r+1,-3),V(r-1,-3));p.restore()
 
-def rig(s,n,t,gaze=None,life=None):
+def rig(s,n,t,gaze=None,life=None,*,prepared=None):
     # Preflight and wear refresh the atlas. Keep rendering the last valid
     # layers if a resource disappears or fails verification mid-animation.
-    im,body,parts,closed = _prepared[s][1] if s in _prepared else layers(s)
+    im,body,parts,closed = prepared if prepared is not None else (_prepared[s][1] if s in _prepared else layers(s))
     part_rects, closed_rect = _layer_rects(s)
     eyes,arms,ears,(tx,ty),colors,w=spec[s]
     phase=t*2*pi

@@ -14,7 +14,9 @@ ASSET_SPEC = json.loads((Path(__file__).resolve().parents[1] /
 
 def profile_for(release, layout=None):
     number = tuple(map(int, release.removesuffix("-local").split(".")))
-    profile = next(profile for profile in ASSET_SPEC["profiles"]
+    if layout == "core-v1" and number >= (2, 7, 0):
+        return next(p for p in ASSET_SPEC["profiles"] if p["id"] == layout)
+    profile = next(profile for profile in ASSET_SPEC["profiles"] if not profile.get("optional")
                    if number >= tuple(map(int, profile["since"].split("."))))
     if layout is not None and layout != profile["id"]:
         raise ValueError(f"Asset layout mismatch for {release}: expected {profile['id']}, got {layout!r}")
@@ -29,18 +31,23 @@ def hashes(paths, root):
     return result
 
 
-def snapshot(assets, release, layout=None):
+def snapshot(assets, release, layout=None, *, wardrobe_root=None):
     root = Path.cwd()
     sources = [p for pattern in ("*.py", "branding/*", "installer/*", "tools/build_release.py", "requirements*.txt", "packaging/*.*", "packaging/qt-*/*", "tools/sign_candidate.ps1",
-                                  "tools/compact_wardrobe.py", "tools/rig_v19_r5.py", "tools/build_v05.ps1", "tools/build_manifest.py",
+                                  "tools/build_wardrobe_pack.py", "tools/compact_wardrobe.py", "tools/rig_v19_r5.py", "tools/build_v05.ps1", "tools/build_manifest.py",
                                   "tools/package_zip.py", "tools/collect_runtime_notices.py") for p in root.glob(pattern) if p.is_file()]
     profile = profile_for(release, layout)
     names = ASSET_SPEC["base_files"] + (ASSET_SPEC["wardrobe_files"] if profile["wardrobe"] else [])
     asset_hashes = hashes([assets / name for name in names], assets)
+    extra = {}
+    if layout == "core-v1":
+        if wardrobe_root is None:
+            raise ValueError("Core requires a trusted wardrobe root")
+        extra["wardrobe_assets"] = hashes([wardrobe_root / n for n in ASSET_SPEC["wardrobe_files"]], wardrobe_root)
     return dict(version=release, asset_layout=profile["id"], python=platform.python_version(),
                 packages={p: version(p) for p in ("PyInstaller", "PySide6-Essentials", "shiboken6", "lz4", "tzdata")},
                 sources=hashes(sources, root),
-                assets=asset_hashes)
+                assets=asset_hashes, **extra)
 
 
 if __name__ == "__main__":
@@ -52,8 +59,9 @@ if __name__ == "__main__":
     parser.add_argument("release")
     parser.add_argument("output", type=Path)
     parser.add_argument("--layout", choices=[profile["id"] for profile in ASSET_SPEC["profiles"]])
+    parser.add_argument("--wardrobe-root", type=Path)
     args = parser.parse_args()
-    data = snapshot(args.assets, args.release, args.layout)
+    data = snapshot(args.assets, args.release, args.layout, wardrobe_root=args.wardrobe_root)
     target = args.output
     if target.exists() and json.loads(target.read_text("utf8")) != data:
         raise SystemExit("Build inputs changed during freeze")

@@ -6,8 +6,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from itertools import accumulate
 import json
+import os
 from pathlib import Path
-from threading import local
+from threading import Lock, local
 
 from lz4 import block
 
@@ -32,7 +33,7 @@ class Track:
 
 
 class MotionPack:
-    def __init__(self, folder):
+    def __init__(self, folder, *, stream=None):
         folder = Path(folder)
         index = json.loads((folder / "index.json").read_text("utf8"))
         if (not isinstance(index, dict) or not isinstance(index.get("tracks"), dict)
@@ -41,9 +42,11 @@ class MotionPack:
         self.size = index["size"]
         self.live_tracks = tuple(index.get("live_tracks") or ())
         self._reader = local()
+        self._bound_stream = stream
+        self._stream_lock = Lock() if stream is not None else None
         self.path = folder / "frames.bin"
         self.tracks = {}
-        length = self.path.stat().st_size
+        length = os.fstat(stream.fileno()).st_size if stream is not None else self.path.stat().st_size
         for name, data in index["tracks"].items():
             frames = tuple(tuple(row) for row in data["frames"])
             if not frames:
@@ -56,10 +59,16 @@ class MotionPack:
             self.tracks[name] = Track(frames, tuple(accumulate(row[-1] for row in frames)),
                                       data["scale"], tuple(data["offset"]))
 
+    def close(self):
+        stream = getattr(self, "_bound_stream", None)
+        if stream is not None:
+            self._bound_stream = None
+            stream.close()
+
     @contextmanager
     def batch_reader(self):
         """Share a cursor only for synchronous reads on the calling thread."""
-        if getattr(self._reader, "stream", None) is not None:
+        if getattr(self, "_bound_stream", None) is not None or getattr(self._reader, "stream", None) is not None:
             yield
             return
         with self.path.open("rb") as stream:
@@ -75,14 +84,20 @@ class MotionPack:
         pos, count, _, _, w, h, _ = frames[index]
         if count == 0:
             return b""
-        stream = getattr(self._reader, "stream", None)
-        if stream is None:
-            with self.path.open("rb") as source:
-                source.seek(pos)
-                packed = source.read(count)
+        bound = getattr(self, "_bound_stream", None)
+        if bound is not None:
+            with self._stream_lock:
+                bound.seek(pos)
+                packed = bound.read(count)
         else:
-            stream.seek(pos)
-            packed = stream.read(count)
+            stream = getattr(self._reader, "stream", None)
+            if stream is None:
+                with self.path.open("rb") as source:
+                    source.seek(pos)
+                    packed = source.read(count)
+            else:
+                stream.seek(pos)
+                packed = stream.read(count)
         if len(packed) != count:
             raise ValueError(f"Truncated frame block: {name}[{index}] ({len(packed)}/{count} bytes)")
         expected_size = w * h * 4
@@ -110,7 +125,7 @@ class FrameBuffer:
     def _decode(self, name, index):
         # Only the single decoder thread owns this cursor. Other buffers and
         # direct self-test reads can share the same pack without racing seeks.
-        if self._stream is None:
+        if getattr(self.pack, "_bound_stream", None) is None and self._stream is None:
             self._stream = self.pack.path.open("rb", buffering=0)
             self.pack._reader.stream = self._stream
         return self.pack.decode(name, index)
@@ -146,3 +161,5 @@ class FrameBuffer:
         self.worker.shutdown(wait=True, cancel_futures=True)
         if self._stream is not None:
             self._stream.close()
+        if getattr(self.pack, "_bound_stream", None) is not None:
+            self.pack.close()

@@ -15,16 +15,17 @@ from pet_preferences import COSTUMES
 from star_card_style import PALETTES, StyledCheckBox
 
 from costume_paths import ROOT
-STYLES = dict(rainbow=0, carbon=1, volt=2, soda=3)
+import costume_paths as paths
+STYLES = paths.STYLES
 LABELS = ("虹彩气球", "黑钻 Carbon", "紫电工坊", "星穹礼服", "晴空汽水")
 ACCENTS = dict(rainbow=("#ffb1c6", "#a33561"), carbon=("#dfb8fa", "#733f8c"),
                volt=("#b7b5ff", "#5246b3"), soda=("#83dbff", "#116795"))
 
 
-def costume_pack(folder, base):
+def costume_pack(folder, base, *, stream=None):
     from motion import Track
     from costume_motion import RIGGED
-    pack = MotionPack(folder)
+    pack = MotionPack(folder, stream=stream)
     live = pack.live_tracks
     if live:
         if set(live) != RIGGED or set(live) & pack.tracks.keys() or pack.size != 320:
@@ -37,7 +38,7 @@ def costume_pack(folder, base):
     return pack
 
 
-RESOURCE_ERRORS = (OSError, KeyError, ValueError, IndexError, TypeError, OverflowError)
+RESOURCE_ERRORS = (OSError, KeyError, ValueError, IndexError, TypeError, OverflowError, RecursionError, AttributeError)
 
 
 def visible_image(image):
@@ -55,8 +56,8 @@ def asset_digest(path, _file_state):
 
 
 def file_state(path):
-    stat = path.stat()
-    return path, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    stat = paths.local(path.absolute())
+    return path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
 
 
 def verify_costume_files(atlas, folder):
@@ -85,43 +86,166 @@ def verify_costume_files(atlas, folder):
             raise ValueError("Costume resource hash mismatch")
 
 
-def checked_pack(pet, key):
-    if key == "original":
-        return pet.base_pack
-    atlas_path = ROOT / "v19-poses" / f"{STYLES[key]}.png"
-    folder = ROOT / "v19-polish" / key
-    atlas_state = file_state(atlas_path)
-    verify_costume_files(atlas_path, folder)
-    atlas = QImage(str(atlas_path))
-    if file_state(atlas_path) != atlas_state:
-        raise ValueError("Costume atlas changed during validation")
-    if atlas.width() < 626 or atlas.height() < 313:
+def trusted_assets(pet):
+    if FROZEN:
+        return paths.anchors(json.loads(MANIFEST.read_text("utf8"), object_pairs_hook=paths.unique))
+    return paths.hashes(getattr(pet, "wardrobe_assets", None), paths.FILES)
+
+
+def decode_costume(base, folder, atlas_path, *, stream=None):
+    from PySide6.QtGui import QImageReader
+    reader = QImageReader(str(atlas_path))
+    size = reader.size()
+    del reader
+    if not (626 <= size.width() <= 2048 and 313 <= size.height() <= 2048):
         raise ValueError("Invalid costume atlas")
-    for x in (0, 313):
-        if not visible_image(atlas.copy(x, 0, 313, 313)):
-            raise ValueError("Empty costume pose")
-    pack = costume_pack(folder, pet.base_pack)
-    if any(pack.tracks[name].ends != track.ends for name, track in pet.base_pack.tracks.items()):
+    atlas = QImage(str(atlas_path))
+    if atlas.size() != size or not all(visible_image(atlas.copy(x, 0, 313, 313)) for x in (0, 313)):
+        raise ValueError("Empty costume pose")
+    pack = costume_pack(folder, base, stream=stream) if stream is not None else costume_pack(folder, base)
+    if any(pack.tracks[name].ends != track.ends for name, track in base.tracks.items()):
         raise ValueError("Costume timing mismatch")
     with pack.batch_reader():
         for name, track in pack.tracks.items():
             first = next((i for i, frame in enumerate(track.frames) if frame[1]), 0)
             pack.decode(name, first)
-    from tools.rig_v19_r5 import layers
-    layers(STYLES[key], atlas=atlas, state=atlas_state)
-    return pack
+    return pack, atlas
+
+
+def _source(pet, key, external, *, lock_frames=False):
+    root = ROOT
+    if external:
+        user = paths.user_wardrobe_root(getattr(pet, "preferences", None))
+        rev = paths.active(user, ROOT).get(key)
+        if not rev:
+            raise FileNotFoundError(key)
+        root = user / "versions" / rev
+    names = paths.members(key)
+    files = [root / name for name in names]
+    states = []
+    if external or FROZEN:
+        present = [paths.local(p, missing=True) is not None for p in files]
+        if not all(present):
+            if external or any(present):
+                raise ValueError("Incomplete costume")
+            raise FileNotFoundError(key)
+    for path in files:
+        if not external and not FROZEN and path != files[0] and not path.exists():
+            states.append(None)
+        else:
+            states.append(file_state(path))
+    locked_stream = None
+    try:
+        if external or FROZEN:
+            if external:
+                expected = trusted_assets(pet)
+            else:
+                doc = json.loads(MANIFEST.read_text("utf8"), object_pairs_hook=paths.unique)
+                if isinstance(doc, dict) and doc.get("asset_layout") == "wardrobe-v1" and "wardrobe_assets" not in doc:
+                    expected = doc["assets"]
+                else:
+                    expected = paths.anchors(doc)
+            for idx, (name, path, state) in enumerate(zip(names, files, states)):
+                if external and idx == 2 and lock_frames:
+                    locked_stream = paths.open_locked_readonly(path)
+                    actual = paths.stream_digest(locked_stream)
+                elif external:
+                    with paths.open_locked_readonly(path) as handle:
+                        actual = paths.stream_digest(handle)
+                else:
+                    actual = asset_digest(path, state)
+                if actual != expected[name] or file_state(path) != state:
+                    raise ValueError("Costume hash mismatch")
+        elif lock_frames and files[2].exists():
+            locked_stream = paths.open_locked_readonly(files[2])
+    except Exception:
+        if locked_stream is not None:
+            locked_stream.close()
+        raise
+    return ("external" if external else "builtin", root, files[0], tuple(states)), locked_stream
+
+
+def checked_pack(pet, key, *, cached=False, publish=True, keep_stream=False):
+    if key == "original":
+        return pet.base_pack
+    from tools import rig_v19_r5 as rig
+    if not hasattr(pet, "_verified_costumes"):
+        pet._verified_costumes = {}
+    if not hasattr(pet, "_checked_layers"):
+        pet._checked_layers = {}
+    pet._verified_costumes.pop(key, None)
+    pet._checked_layers.pop(key, None)
+    failure = None
+    for external in (False, True):
+        stream = None
+        pack = None
+        try:
+            source, stream = _source(pet, key, external, lock_frames=keep_stream and external)
+            _, root, atlas_path, states = source
+            if cached and not keep_stream and pet._cards.get(key, (None,))[0] == source:
+                pet._verified_costumes[key] = source
+                return None
+            pack, atlas = decode_costume(pet.base_pack, root / "v19-polish" / key, atlas_path, stream=stream)
+            if any(state and file_state(state[0]) != state for state in states):
+                raise ValueError("Costume atlas changed during refresh")
+            try:
+                built = rig.layers(STYLES[key], atlas=atlas, state=states[0],
+                                   atlas_path=atlas_path, source=source, publish=publish)
+            except TypeError:
+                built = rig.layers(STYLES[key], atlas=atlas, state=states[0])
+            pet._verified_costumes[key] = source
+            pet._checked_layers[key] = built
+            if not keep_stream and hasattr(pack, "close"):
+                pack.close()
+            return pack
+        except RESOURCE_ERRORS as exc:
+            if pack is not None and hasattr(pack, "close"):
+                pack.close()
+            elif stream is not None:
+                stream.close()
+            if failure is None or isinstance(failure, FileNotFoundError):
+                failure = exc
+    raise failure
+
+
+def costume_status(pet, key):
+    try:
+        checked_pack(pet, key, publish=False, keep_stream=False)
+        return "available"
+    except FileNotFoundError:
+        return "missing"
+    except RESOURCE_ERRORS:
+        return "damaged"
 
 
 def wear(pet, key, match):
-    if pet.costume != key:
+    pack = pet.base_pack
+    worn_layers = None
+    if pet.costume != key or key != "original":
+        from tools import rig_v19_r5 as rig
+        previous = rig._prepared.get(STYLES.get(key))
         try:
-            pack = checked_pack(pet, key)
+            pack = checked_pack(pet, key, publish=True, keep_stream=True)
+            source = getattr(pet, "_verified_costumes", {}).get(key)
+            worn_layers = getattr(pet, "_checked_layers", {}).get(key)
             track = pack.tracks[pet.action]
             index = pet.frame[1] if pet.frame and pet.frame[0] == pet.action else 0
             pack.decode(pet.action, min(index, len(track.frames) - 1))
         except RESOURCE_ERRORS:
+            if pack is not pet.base_pack and hasattr(pack, "close"):
+                pack.close()
+            if key in STYLES:
+                if previous is None:
+                    rig._prepared.pop(STYLES[key], None)
+                else:
+                    rig._prepared[STYLES[key]] = previous
             return False
+    else:
+        source = None
+    if pet.costume != key or getattr(pet, "costume_source", None) != source:
         pet.buffer.close()
+        pet.costume_source = source
+        pet.costume_layers = worn_layers
         pet.pack = pack
         pet.buffer = FrameBuffer(pack)
         pet.buffer.select(pet.action)
@@ -144,6 +268,11 @@ def wear(pet, key, match):
             pet.update_frame()
         else:
             pet.wake()
+    else:
+        if pack is not pet.base_pack and pack is not pet.pack and hasattr(pack, "close"):
+            pack.close()
+        if worn_layers is not None:
+            pet.costume_layers = worn_layers
     pet.costume_accent = ACCENTS.get(key) if match else None
     focus = getattr(getattr(pet, "controls", None), "focus_session", None)
     if focus:
@@ -156,6 +285,7 @@ def wear(pet, key, match):
 
 def pose(pet, action, index, point, *, phase=None, life=None):
     from costume_motion import draw
+    bound = getattr(pet, "costume_layers", None)
     if life is not None:
         count = len(pet.pack.tracks[action].frames)
         t = min(1., max(0., float(phase))) if phase is not None else index / max(1, count - 1)
@@ -163,7 +293,7 @@ def pose(pet, action, index, point, *, phase=None, life=None):
         key = (pet.costume, action, round(t, 4), round(life.clock, 4), life.interrupted)
         if key == pet.pose_key:
             return pet.pose_image, False
-        pet.pose_image = draw(None, 1, action, t, STYLES[pet.costume], gaze, life)
+        pet.pose_image = draw(None, 1, action, t, STYLES[pet.costume], gaze, life, prepared=bound)
         pet.pose_key = key
         return pet.pose_image, True
     now = pet.now_ms()
@@ -176,7 +306,7 @@ def pose(pet, action, index, point, *, phase=None, life=None):
     if key == pet.pose_key:
         return pet.pose_image, False
     count = len(pet.pack.tracks[action].frames)
-    pet.pose_image = draw(None, 1, action, index/max(1, count-1), STYLES[pet.costume], gaze)
+    pet.pose_image = draw(None, 1, action, index/max(1, count-1), STYLES[pet.costume], gaze, prepared=bound)
     pet.pose_key = key
     return pet.pose_image, True
 
@@ -206,27 +336,19 @@ def card_image(pet, key):
         pet._card_base = pet.base_pack
         pet._cards = {}
     if key == "original":
-        paths = (pet.base_pack.path,)
-    else:
-        atlas = ROOT / "v19-poses" / f"{STYLES[key]}.png"
-        folder = ROOT / "v19-polish" / key
-        paths = (atlas, folder / "index.json", folder / "frames.bin")
-    try:
-        state = tuple(map(file_state, paths))
-    except OSError:
-        state = None
-    cached = pet._cards.get(key)
-    if cached and state == cached[0]:
-        if key != "original":
-            verify_costume_files(atlas, folder)
-        return cached[1]
-    pet._cards.pop(key, None)
+        state = file_state(pet.base_pack.path)
+        cached = pet._cards.get(key)
+        if cached and state == cached[0]:
+            return cached[1]
     previous_layers = None
     if key != "original":
         from tools import rig_v19_r5 as _rig
         previous_layers = _rig._prepared.get(STYLES[key])
     try:
-        checked_pack(pet, key)
+        if key != "original":
+            if checked_pack(pet, key, cached=True) is None:
+                return pet._cards[key][1]
+            state = getattr(pet, "_verified_costumes", {}).get(key)
         image = thumbnail(pet, key)
         if not visible_image(image):
             raise ValueError("Empty costume thumbnail")
@@ -237,7 +359,7 @@ def card_image(pet, key):
             else:
                 _rig._prepared[STYLES[key]] = previous_layers
         raise
-    if state is not None and state == tuple(map(file_state, paths)):
+    if state is not None:
         pet._cards[key] = state, image
     return image
 

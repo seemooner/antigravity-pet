@@ -5,9 +5,9 @@ from tools.rig_v19_r5 import rig
 
 fmt=QImage.Format_RGBA8888_Premultiplied
 RIGGED={'idle','blink','ear_twitch','gaze_left','gaze_right','tail_glance','pat','shy','wave','wave_both','stretch_rub','yawn','drink'}
-def draw(im,k,n,t,style,gaze=None,life=None):
+def draw(im,k,n,t,style,gaze=None,life=None,*,prepared=None):
     if n in RIGGED:
-        im=rig(style,n,t,gaze,life)
+        im=rig(style,n,t,gaze,life,prepared=prepared)
         k=1
     a=QImage(320,320,fmt); a.fill(0)
     p=QPainter(a);p.setRenderHints(QPainter.SmoothPixmapTransform|QPainter.Antialiasing)
