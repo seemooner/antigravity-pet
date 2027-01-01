@@ -4,7 +4,7 @@
 
 ---
 
-## 2.7 候选版离线造型包
+## 2.7 离线造型包
 
 在同一发布页选 Core 本体 `AntigravityPet-2.7.0-Core-Setup-x64.exe` 和可选的 `AntigravityPet-WardrobePack-v1.zip`，或直接选完整安装包 `AntigravityPet-2.7.0-Setup-x64.exe`。下载后在 PowerShell 运行以下命令，将每个文件的 SHA-256 与发布页对应值逐一核对。缺少校验值或不一致时请暂停安装和导入。
 
@@ -25,7 +25,7 @@ Get-FileHash -Algorithm SHA256 .\AntigravityPet-WardrobePack-v1.zip
 - **下载后先核对 SHA-256**：运行安装器前，请务必在 PowerShell 中核对本地文件哈希与对应 GitHub Release 页面公布的 `SHA-256` 完全一致：
 
 ```powershell
-(Get-FileHash -Path ".\AntigravityPet-2.6.0-Setup-x64.exe" -Algorithm SHA256).Hash
+(Get-FileHash -Path ".\AntigravityPet-2.7.0-Core-Setup-x64.exe" -Algorithm SHA256).Hash
 ```
 
 确认哈希一致且下载自官方仓库 `https://github.com/seemooner/antigravity-pet/releases` 后，再点击 SmartScreen 的「更多信息 → 仍要运行」。
