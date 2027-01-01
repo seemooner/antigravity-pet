@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from star_card_style import PALETTES, StyledComboBox, TOKENS, card_style
-from token_audit import METRICS, audit
+from token_audit import DEFAULT_SOURCES, METRICS, audit, default_folder
 
 LABELS = ("输入", "输出", "缓存读取", "缓存写入")
 
@@ -86,6 +86,9 @@ def snapshot_token_export(data, days, today):
     scanned = _iso(data["scanned_at"], timestamp=True)
     for day in daily:
         _iso(day)
+    read = _counter(data.get("read"))
+    files = _counter(data.get("files"))
+    failed = _counter(data.get("failed"))
     rows = []
     for day, values in period(data, days, today):
         if values is None:
@@ -97,8 +100,16 @@ def snapshot_token_export(data, days, today):
     for key in EXPORT_FIELDS:
         observed = [row[key] for row in rows if row[key] is not None]
         totals[key] = dict(sum=sum(observed), observed_days=len(observed))
-    return dict(exported_on=today.isoformat(), span_days=days or None,
+    snap = dict(exported_on=today.isoformat(), span_days=days or None,
                 range=f"{days}d" if days else "all", scanned_at=scanned, rows=rows, totals=totals)
+    if failed is not None:
+        snap["complete"] = failed == 0
+        snap["failed"] = failed
+    if read is not None:
+        snap["read"] = read
+    if files is not None:
+        snap["files"] = files
+    return snap
 
 
 def format_token_export(snapshot, fmt):
@@ -150,6 +161,8 @@ class Scan(QRunnable):
         self.folder, self.mailbox, self.cancelled = folder, mailbox, cancelled
 
     def run(self):
+        if self.cancelled.is_set():
+            return
         try:
             data = audit(self.folder, self.cancelled)
         except Exception:
@@ -324,14 +337,15 @@ class TokenDialog(QDialog):
     def __init__(self, pet):
         super().__init__(pet)
         self.pet = pet
-        self.folder = Path.home() / ".gemini" / "antigravity" / "conversations"
+        self._source = DEFAULT_SOURCES
         self.data = None
         self._theme = pet.preferences.options.theme if pet.preferences else "dark"
         self.result = Result(self)
         self.mailbox = SimpleQueue()
         self._sequence = 0
         self.cancelled = Event()
-        self.destroyed.connect(self.cancelled.set)
+        self._scan_cancel = None
+        self.destroyed.connect(self._cancel_all)
         self.poll = QTimer(self)
         self.poll.timeout.connect(self.collect_scan)
         self.result.ready.connect(self.loaded)
@@ -440,6 +454,9 @@ class TokenDialog(QDialog):
         self.status = QLabel("尚未扫描本机会话。")
         self.status.setWordWrap(True)
         self.status.setObjectName("quotaStatus")
+        self.completeness = QLabel("来源：默认多源（独立版 + Orca） · 尚未扫描")
+        self.completeness.setWordWrap(True)
+        self.completeness.setObjectName("hintLabel")
         self.coverage = QLabel()
         self.coverage.setObjectName("hintLabel")
         self.coverage.setWordWrap(True)
@@ -447,6 +464,7 @@ class TokenDialog(QDialog):
         info.setObjectName("hintLabel")
         info.setWordWrap(True)
         meta.addWidget(self.status)
+        meta.addWidget(self.completeness)
         meta.addWidget(self.coverage)
         meta.addWidget(info)
         layout.addLayout(meta)
@@ -523,13 +541,54 @@ class TokenDialog(QDialog):
                 self.status.setText("文件扩展名与所选格式不一致，请重新选择。")
                 return
             write_export_file(path, format_token_export(snapshot, fmt), bom=fmt == "csv")
-            self.status.setText(f"已导出 {fmt.upper()} 统计。")
+            if self.data.get("failed"):
+                self.status.setText(f"已导出 {fmt.upper()} 统计（部分结果，含 {self.data['failed']} 个失败项）。")
+            else:
+                self.status.setText(f"已导出 {fmt.upper()} 统计。")
         except (OSError, ValueError, TypeError, KeyError, OverflowError):
             self.status.setText("导出失败，请检查统计数据和保存位置。")
+
+    def _source_label(self):
+        return "默认多源（独立版 + Orca）" if self._source is DEFAULT_SOURCES else "指定单目录"
+
+    def _cancel_active_scan(self):
+        if self._scan_cancel is not None:
+            self._scan_cancel.set()
+
+    def _cancel_all(self):
+        self.cancelled.set()
+        self._cancel_active_scan()
+
+    @property
+    def folder(self):
+        return default_folder() if self._source is DEFAULT_SOURCES else self._source
+
+    @folder.setter
+    def folder(self, value):
+        self._cancel_active_scan()
+        self._scan_cancel = None
+        self._source = Path(value)
+        self._sequence += 1
+        self.poll.stop()
+        self.refresh.setEnabled(not self.cancelled.is_set())
+        self.data = None
+        self._view_revision += 1
+        self.total.setText("—")
+        self.table.setRowCount(0)
+        self.trend.values = []
+        self.trend.observed = []
+        self.trend.state_message = "尚未扫描当前目录"
+        self.trend.update()
+        self.status.setText(self.trend.state_message)
+        self.completeness.setText(f"来源：{self._source_label()} · 尚未扫描")
+        self.coverage.clear()
+        self._sync_empty_overlay()
+        self._update_export_state()
 
     def scan(self):
         if self.cancelled.is_set() or self.poll.isActive():
             return
+        self._cancel_active_scan()
         self.refresh.setEnabled(False)
         self._update_export_state()
         self.status.setText("正在只读扫描本机应用会话…")
@@ -537,8 +596,10 @@ class TokenDialog(QDialog):
             self.trend.state_message = "正在只读扫描本机应用会话…"
             self.trend.update()
         self._sequence += 1
+        scan_cancel = Event()
+        self._scan_cancel = scan_cancel
         self.poll.start(80)
-        QThreadPool.globalInstance().start(Scan(self.folder, self.mailbox, self.cancelled, self._sequence))
+        QThreadPool.globalInstance().start(Scan(self._source, self.mailbox, scan_cancel, self._sequence))
 
     def collect_scan(self):
         while self.poll.isActive() and not self.cancelled.is_set():
@@ -552,15 +613,26 @@ class TokenDialog(QDialog):
                 return
 
     def shutdown(self):
-        self.cancelled.set()
+        self._cancel_all()
         self._update_export_state()
         self.poll.stop()
 
     def loaded(self, data):
         self.refresh.setEnabled(True)
         self._update_export_state()
+        source_label = self._source_label()
+        if data and data["failed"] and self.data and not self.data["failed"]:
+            stamp = self.data["scanned_at"].replace("T", " ")
+            self.status.setText(f"更新于 {stamp} · 本次有 {data['failed']} 个库无法读取，暂保留上次完整结果")
+            self.completeness.setText(
+                f"来源：{source_label} · 完整度：已保留上次完整结果（上次 {self.data['read']}/{self.data['files']}，"
+                f"本次 {data['failed']} 个失败）"
+            )
+            return
         if not data or not data["read"] or not data.get("unique"):
             suffix = "，已保留上次结果" if self.data else ""
+            if data and data["failed"]:
+                suffix += f" · {data['failed']} 个库或来源无法读取"
             self.status.setText("没有可用计数，请确认本机应用会话目录" + suffix)
             if not self.data:
                 self.total.setText("—")
@@ -568,10 +640,15 @@ class TokenDialog(QDialog):
                 self.trend.observed = []
                 self.trend.state_message = "暂无可用计数，请确认会话目录后点击刷新"
                 self.trend.update()
+                self.completeness.setText(
+                    f"来源：{source_label} · 完整度：无可用数据"
+                    + (f"（{data['failed']} 个库或来源无法读取）" if data and data["failed"] else "")
+                )
+            elif data and data["failed"]:
+                self.completeness.setText(
+                    f"来源：{source_label} · 完整度：暂保留上次结果（本次 {data['failed']} 个库或来源无法读取）"
+                )
             self._sync_empty_overlay()
-            return
-        if data["failed"] and self.data and not self.data["failed"]:
-            self.status.setText(f"本次有 {data['failed']} 个库无法读取，保留上次完整扫描结果。")
             return
         self.data = data
         self._update_export_state()
@@ -580,7 +657,17 @@ class TokenDialog(QDialog):
             f"更新于 {data['scanned_at'].replace('T', ' ')}    "
             f"已读取 {data['read']}/{data['files']} 个库    "
             f"已计入 {data['unique']:,} 条生成记录"
+            + (f" · 部分结果，{data['failed']} 个库或来源无法读取" if data["failed"] else "")
         )
+        if data["failed"]:
+            self.completeness.setText(
+                f"来源：{source_label} · 完整度：部分结果（已读 {data['read']}/{data['files']}，"
+                f"{data['failed']} 个库或来源无法读取）"
+            )
+        else:
+            self.completeness.setText(
+                f"来源：{source_label} · 完整度：完整（已读 {data['read']}/{data['files']} 个库）"
+            )
         self.refresh_table()
 
     def refresh_table(self):

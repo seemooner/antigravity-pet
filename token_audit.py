@@ -1,6 +1,9 @@
-"""Read only generation counters in the standalone Antigravity app. Experimental."""
+"""Read only generation counters from local Antigravity sessions. Experimental."""
 from collections import Counter, OrderedDict
-from stat import S_ISREG
+import ctypes
+import os
+import stat
+from itertools import count
 from threading import Lock
 from contextlib import closing
 from pathlib import Path
@@ -107,10 +110,9 @@ def matched_time(raw, identity, now):
 
 
 def _read_candidates(path, cancelled=None):
-    if path.is_symlink():
-        raise ValueError
+    _signature(path)
     rows = []
-    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True, timeout=.3)) as db:
+    with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True, timeout=.3)) as db:
         db.execute("PRAGMA query_only=ON")
         db.execute("PRAGMA trusted_schema=OFF")
         db.execute("BEGIN")
@@ -152,7 +154,18 @@ def _materialize_rows(candidates, now):
 
 
 def read_one(path, now, cancelled=None):
-    return _materialize_rows(_read_candidates(path, cancelled), now)
+    path = _local(path)
+    phys_parent, mapping = _resolve_root(path.parent, allow_gemini_junction=True)
+    phys = phys_parent / path.name
+    before = _signature(phys)
+    candidates = _read_candidates(phys, cancelled)
+    if cancelled is not None and cancelled.is_set():
+        return []
+    _verify_root_mapping(path.parent, True, mapping)
+    after = _signature(phys)
+    if before[0][:2] != after[0][:2]:
+        raise ValueError("File identity changed during read")
+    return _materialize_rows(candidates, now)
 
 
 def add_usage(bucket, usage):
@@ -214,110 +227,369 @@ def aggregate(rows, local_day=None):
 
 
 MAX_CACHE_ROWS = 100_000
+DEFAULT_SOURCES = object()
+_DRIVE_FIXED = 3
+_REPARSE_MOUNT_POINT = 0xA0000003
+_REPARSE_ATTR = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
 _cache = OrderedDict()
+_cache_meta = {}
 _cache_lock = Lock()
+_generations = {}
+_serial = count()
 
 
-def clear_cache():
-    with _cache_lock:
-        _cache.clear()
+def default_folder():
+    return Path.home() / ".gemini" / "antigravity" / "conversations"
+
+
+def orca_sessions_root():
+    roaming = os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming"
+    return Path(roaming) / "orca" / "agy-sessions"
+
+
+def _norm_key(path):
+    return os.path.normcase(os.path.normpath(os.fspath(path)))
+
+
+def _drive_type(drive):
+    if os.name != "nt":
+        return _DRIVE_FIXED
+    fn = ctypes.windll.kernel32.GetDriveTypeW
+    fn.argtypes = [ctypes.c_wchar_p]
+    fn.restype = ctypes.c_uint
+    return int(fn(drive + "\\"))
+
+
+def _local(path):
+    raw = os.fspath(path)
+    if raw.startswith(("\\\\", "//")):
+        raise ValueError("Expected a local path")
+    path = Path(raw)
+    if not path.is_absolute() or ".." in path.parts or path.anchor.startswith(("//", "\\\\")):
+        raise ValueError("Expected an absolute local path")
+    if os.name == "nt":
+        drive = path.drive
+        if len(drive) != 2 or drive[1] != ":" or not drive[0].isascii() or not drive[0].isalpha():
+            raise ValueError("Expected a local drive")
+        if any(":" in part for part in path.parts[1:]):
+            raise ValueError("Expected a local drive")
+    return path
+
+
+def _require_fixed_drive(path):
+    if os.name == "nt" and _drive_type(path.drive) != _DRIVE_FIXED:
+        raise ValueError("Expected a local fixed drive")
+
+
+def _is_reparse(info):
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & _REPARSE_ATTR)
+
+
+def _parse_junction_target(raw):
+    if not isinstance(raw, str) or not raw:
+        raise ValueError("Invalid junction target")
+    if raw.startswith("\\\\?\\"):
+        rest = raw[4:]
+        if len(rest) < 3 or not rest[0].isascii() or not rest[0].isalpha() or rest[1:3] != ":\\":
+            raise ValueError("Unsafe junction target")
+        raw = rest
+    elif raw.startswith(("\\\\", "//")):
+        raise ValueError("Unsafe junction target")
+    target = _local(raw)
+    _require_fixed_drive(target)
+    return target
+
+
+def _is_gemini_mount_point(part, info, root, allow_gemini_junction):
+    if os.name != "nt" or not allow_gemini_junction:
+        return False
+    if part == root or part.name.lower() != ".gemini":
+        return False
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+        return False
+    return getattr(info, "st_reparse_tag", None) == _REPARSE_MOUNT_POINT
+
+
+def _check_local_path(path, *, expect_dir=False):
+    path = _local(path)
+    _require_fixed_drive(path)
+    for part in (*reversed(path.parents), path):
+        info = part.lstat()
+        if _is_reparse(info):
+            raise ValueError("Unsafe path")
+        expected = stat.S_ISDIR if part != path or expect_dir else stat.S_ISREG
+        if not expected(info.st_mode):
+            raise ValueError("Unexpected file type")
+    return info
+
+
+def _resolve_root(root, *, allow_gemini_junction=False):
+    root = _local(root)
+    _require_fixed_drive(root)
+    for part in (*reversed(root.parents), root):
+        info = part.lstat()
+        if _is_reparse(info):
+            if not _is_gemini_mount_point(part, info, root, allow_gemini_junction):
+                raise ValueError("Unsafe path")
+            target = _parse_junction_target(os.readlink(part))
+            physical = target.joinpath(*root.relative_to(part).parts)
+            # Single-hop only: every component on target and remaining suffix must be non-reparse.
+            phys_info = _check_local_path(physical, expect_dir=True)
+            mapping = (part, (info.st_dev, info.st_ino), target, physical, (phys_info.st_dev, phys_info.st_ino))
+            return physical, mapping
+        if not stat.S_ISDIR(info.st_mode):
+            raise ValueError("Unexpected file type")
+    phys_info = root.lstat()
+    if _is_reparse(phys_info) or not stat.S_ISDIR(phys_info.st_mode):
+        raise ValueError("Unsafe path")
+    return root, (None, None, None, root, (phys_info.st_dev, phys_info.st_ino))
+
+
+def _verify_root_mapping(logical_root, allow_gemini_junction, expected_mapping):
+    physical, mapping = _resolve_root(logical_root, allow_gemini_junction=allow_gemini_junction)
+    if mapping != expected_mapping:
+        raise ValueError("Root mapping changed")
+    return physical
 
 
 def _signature(path):
     parts = []
-    for file in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+    for idx, file in enumerate((path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm"))):
         try:
-            info = file.lstat()
+            info = _check_local_path(file)
         except FileNotFoundError:
             if file == path:
                 raise
             parts.append(None)
             continue
-        if not S_ISREG(info.st_mode):
-            raise ValueError("Expected a regular database file")
-        parts.append((info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
+        if idx == 2:
+            # Read-only WAL queries update reader marks in -shm (bumping mtime_ns);
+            # preserve reparse/identity checks on -shm while tracking data changes via .db and -wal.
+            parts.append((info.st_dev, info.st_ino))
+        else:
+            parts.append((info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns))
     return tuple(parts)
 
 
-def _publish(folder, entries, cancelled):
-    # Replace this directory's snapshot only after a complete scan.
-    with _cache_lock:
+def _discover(sources, cancelled=None):
+    if cancelled is not None and cancelled.is_set():
+        return None
+    items, failed_sources, failed_paths = [], set(), set()
+    seen_paths, seen_ids = set(), set()
+    found = False
+
+    def databases(folder, source_tag, logical_root, allow_gj, mapping, bucket):
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if cancelled is not None and cancelled.is_set():
+                    return False
+                if not entry.name.lower().endswith(".db"):
+                    continue
+                path = folder / entry.name
+                try:
+                    info = _check_local_path(path)
+                    norm = _norm_key(path)
+                    identity = (info.st_dev, info.st_ino)
+                    if norm in seen_paths or (info.st_ino and identity in seen_ids):
+                        continue
+                    seen_paths.add(norm)
+                    if info.st_ino:
+                        seen_ids.add(identity)
+                    bucket.append((source_tag, logical_root, allow_gj, mapping, path))
+                except (OSError, ValueError):
+                    failed_paths.add(path)
+        return True
+
+    for source_tag, logical_root, embedded, allow_gj in sources:
         if cancelled is not None and cancelled.is_set():
+            return None
+        if logical_root is None:
+            continue
+        try:
+            physical_root, mapping = _resolve_root(logical_root, allow_gemini_junction=allow_gj)
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError):
+            failed_sources.add(source_tag)
+            failed_paths.add(logical_root)
+            continue
+        found = True
+        bucket = []
+        try:
+            if not embedded:
+                if not databases(physical_root, source_tag, logical_root, allow_gj, mapping, bucket):
+                    return None
+            else:
+                with os.scandir(physical_root) as sessions:
+                    for entry in sessions:
+                        if cancelled is not None and cancelled.is_set():
+                            return None
+                        session = physical_root / entry.name
+                        folder = session / "conversations"
+                        try:
+                            info = session.lstat()
+                            if stat.S_ISREG(info.st_mode) and not _is_reparse(info):
+                                continue
+                            _check_local_path(session, expect_dir=True)
+                            try:
+                                _check_local_path(folder, expect_dir=True)
+                            except FileNotFoundError:
+                                # A session may not have created any conversations yet.
+                                _check_local_path(session, expect_dir=True)
+                                continue
+                            if not databases(folder, source_tag, logical_root, allow_gj, mapping, bucket):
+                                return None
+                        except (OSError, ValueError):
+                            failed_paths.add(session)
+            _verify_root_mapping(logical_root, allow_gj, mapping)
+            items.extend(bucket)
+        except (OSError, ValueError):
+            failed_sources.add(source_tag)
+            failed_paths.add(logical_root)
+    if cancelled is not None and cancelled.is_set():
+        return None
+    if not found and not failed_paths:
+        raise FileNotFoundError("未发现应用会话目录")
+    items.sort(key=lambda item: (_norm_key(item[4]), item[0]))
+    return items, failed_sources, failed_paths
+
+
+def discover_sources(primary=None, orca_root=None, cancelled=None, *, detailed=False):
+    primary = _local(default_folder() if primary is None else primary)
+    orca_root = _local(orca_sessions_root() if orca_root is None else orca_root)
+    result = _discover((("primary", primary, False, True), ("orca", orca_root, True, False)), cancelled)
+    if result is None:
+        return None
+    if detailed:
+        return result
+    items, _, failed_paths = result
+    return [item[4] for item in items], failed_paths
+
+
+def clear_cache():
+    with _cache_lock:
+        _cache.clear()
+        _cache_meta.clear()
+        _generations.clear()
+
+
+def _key(domain, source_tag, logical_root, phys_path):
+    if domain[0] == "single" and _norm_key(phys_path.parent) == _norm_key(logical_root):
+        return phys_path
+    return (domain, source_tag, phys_path)
+
+
+def _commit(domain, generation, pending, failures, cancelled, *, failed_sources=()):
+    failed_norm = {_norm_key(p) for p in failures}
+    failed_src = set(failed_sources)
+    with _cache_lock:
+        if generation != _generations.get(domain) or (cancelled is not None and cancelled.is_set()):
             return
-        for path in list(_cache):
-            if path.parent == folder:
-                del _cache[path]
-        _cache.update(entries)
-        # Empty databases also consume one slot.
+        for key in list(_cache):
+            meta = _cache_meta.get(key)
+            if meta is None:
+                continue
+            owner, src_tag, phys_path = meta
+            if owner != domain:
+                continue
+            if (not failures and not failed_src) or src_tag in failed_src or (
+                    _norm_key(phys_path) in failed_norm
+                    or any(_norm_key(p) in failed_norm for p in phys_path.parents)):
+                del _cache[key]
+                _cache_meta.pop(key, None)
+        if failures or failed_src:
+            return
+        for key, (entry, meta) in pending.items():
+            _cache[key] = entry
+            _cache_meta[key] = meta
         size = sum(max(1, len(rows)) for _, rows in _cache.values())
         while size > MAX_CACHE_ROWS:
-            _, (_, rows) = _cache.popitem(last=False)
+            evicted, (_, rows) = _cache.popitem(last=False)
+            _cache_meta.pop(evicted, None)
             size -= max(1, len(rows))
 
 
-def _evict(paths):
-    if not paths:
-        return
-    with _cache_lock:
-        for path in paths:
-            _cache.pop(path, None)
+def audit_sources(primary=None, orca_root=None, cancelled=None, *, now=None, use_cache=True):
+    primary = _local(default_folder() if primary is None else primary)
+    orca_root = _local(orca_sessions_root() if orca_root is None else orca_root)
+    domain = ("multi", _norm_key(primary), _norm_key(orca_root))
+    return _scan(domain, lambda: discover_sources(primary, orca_root, cancelled=cancelled, detailed=True),
+                 cancelled, now, use_cache)
 
 
 def audit(folder, cancelled=None, *, now=None, use_cache=True):
-    folder = folder.resolve()
-    if not folder.is_dir():
-        raise FileNotFoundError("未发现应用会话目录")
+    if folder is DEFAULT_SOURCES:
+        return audit_sources(cancelled=cancelled, now=now, use_cache=use_cache)
+    folder = _local(folder)
+    domain = ("single", _norm_key(folder))
+    return _scan(domain, lambda: _discover((("single", folder, False, True),), cancelled),
+                 cancelled, now, use_cache)
+
+
+def _scan(domain, discover, cancelled, now, use_cache):
+    if cancelled is not None and cancelled.is_set():
+        return None
+    if use_cache:
+        with _cache_lock:
+            generation = _generations[domain] = next(_serial)
+    discovered = discover()
+    if discovered is None or (cancelled is not None and cancelled.is_set()):
+        return None
+    items, failed_sources, failures = discovered
     if now is None:
         now = time.time()
-    paths = sorted(folder.glob("*.db"))
-    failed = 0
-    failed_paths = []
-    pending = {}
-    rows = []
-    for path in paths:
+    pending, rows = {}, []
+    read = 0
+    for source_tag, logical_root, allow_gj, mapping, path in items:
         if cancelled is not None and cancelled.is_set():
             return None
         try:
+            _verify_root_mapping(logical_root, allow_gj, mapping)
+            key = _key(domain, source_tag, logical_root, path)
             before = _signature(path)
-            cached = None
+            cached, meta = None, None
             if use_cache:
                 with _cache_lock:
-                    cached = _cache.get(path)
-            if cached is not None and cached[0] == before:
+                    cached = _cache.get(key)
+                    meta = _cache_meta.get(key)
+            hit = (cached is not None and cached[0] == before
+                   and (meta is None or _norm_key(meta[2]) == _norm_key(path)))
+            if hit:
+                _verify_root_mapping(logical_root, allow_gj, mapping)
+            if hit and _signature(path) == before:
                 candidates = cached[1]
-                if _signature(path) != before:
-                    before = _signature(path)
-                    candidates = tuple(_read_candidates(path, cancelled))
-                    if cancelled is not None and cancelled.is_set():
-                        return None
-                    if _signature(path) != before:
-                        raise ValueError("Database changed during read")
                 stable = True
             else:
+                if hit:
+                    _verify_root_mapping(logical_root, allow_gj, mapping)
+                    before = _signature(path)
                 candidates = tuple(_read_candidates(path, cancelled))
                 if cancelled is not None and cancelled.is_set():
                     return None
-                stable = before == _signature(path)
+                _verify_root_mapping(logical_root, allow_gj, mapping)
+                after = _signature(path)
+                if before[0][:2] != after[0][:2]:
+                    raise ValueError("Database identity changed during read")
+                stable = before == after
+                if hit and not stable:
+                    raise ValueError("Database changed during read")
             if use_cache and stable and len(candidates) <= MAX_CACHE_ROWS:
-                pending[path] = before, candidates
+                pending[key] = ((before, candidates), (domain, source_tag, path))
             rows.extend(_materialize_rows(candidates, now))
-        except (OSError, sqlite3.Error, ValueError):
-            failed += 1
-            failed_paths.append(path)
-    if cancelled is not None and cancelled.is_set():
-        return None
+            read += 1
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            if "Root mapping changed" in str(exc):
+                failed_sources.add(source_tag)
+            failures.add(path)
     result = aggregate(rows)
     if cancelled is not None and cancelled.is_set():
         return None
     if use_cache:
-        if failed == 0:
-            _publish(folder, pending, cancelled)
-        else:
-            _evict(failed_paths)
-    return dict(result, files=len(paths), read=len(paths)-failed, failed=failed,
+        _commit(domain, generation, pending, failures, cancelled, failed_sources=failed_sources)
+    return dict(result, files=read + len(failures), read=read, failed=len(failures),
                 scanned_at=datetime.fromtimestamp(now).isoformat(timespec="seconds"))
 
 
 if __name__ == "__main__":
     import json
-    print(json.dumps(audit(Path.home()/".gemini"/"antigravity"/"conversations"), indent=2))
+    print(json.dumps(audit_sources(), indent=2))

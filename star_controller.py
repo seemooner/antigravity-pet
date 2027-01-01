@@ -80,6 +80,8 @@ class StarController(QObject):
         self.sync()
 
     def scan(self):
+        if self.demo:
+            return
         if not self.pet.closing and self.pet.isVisible() and self.token.refresh.isEnabled():
             self.token.scan()
             self.sync()
