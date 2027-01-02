@@ -1,0 +1,37 @@
+name: 问题报告
+description: 描述可以复现的问题
+body:
+  - type: markdown
+    attributes:
+      value: 反馈公开可见。请删除密钥、账号、聊天内容、个人路径和截图中的隐私信息。
+  - type: input
+    id: version
+    attributes:
+      label: 版本与安装模式
+      placeholder: 例如 2.7.0 Core 加独立造型包
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Windows 版本与各屏幕缩放比例
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 预期结果与实际表现
+    validations:
+      required: true
+  - type: textarea
+    id: summary
+    attributes:
+      label: 脱敏诊断摘要（可选）
+      description: 从桌宠设置 → 数据迁移 → 本机诊断摘要复制，提交前请再次检查隐私。
+      render: text

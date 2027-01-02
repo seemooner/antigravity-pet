@@ -11,8 +11,12 @@ import time
 VERSION = "2.7.0"
 FROZEN = getattr(sys, "frozen", False)
 MANIFEST = Path(sys.executable).with_name("build.json")
+CHANNEL = "stable"
 if FROZEN:
-    VERSION = json.loads(MANIFEST.read_text("utf8"))["version"]
+    _build = json.loads(MANIFEST.read_text("utf8"))
+    VERSION = _build["version"]
+    if _build.get("channel") == "beta":
+        CHANNEL = "beta"
 TITLE = f"Antigravity Pet {VERSION}"
 
 

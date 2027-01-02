@@ -31,7 +31,9 @@ def hashes(paths, root):
     return result
 
 
-def snapshot(assets, release, layout=None, *, wardrobe_root=None):
+def snapshot(assets, release, layout=None, *, wardrobe_root=None, channel="stable"):
+    if channel not in ("stable", "beta"):
+        raise ValueError("Invalid release channel")
     root = Path.cwd()
     sources = [p for pattern in ("*.py", "branding/*", "installer/*", "tools/build_release.py", "requirements*.txt", "packaging/*.*", "packaging/qt-*/*", "tools/sign_candidate.ps1",
                                   "tools/build_wardrobe_pack.py", "tools/compact_wardrobe.py", "tools/rig_v19_r5.py", "tools/build_v05.ps1", "tools/build_manifest.py",
@@ -44,7 +46,7 @@ def snapshot(assets, release, layout=None, *, wardrobe_root=None):
         if wardrobe_root is None:
             raise ValueError("Core requires a trusted wardrobe root")
         extra["wardrobe_assets"] = hashes([wardrobe_root / n for n in ASSET_SPEC["wardrobe_files"]], wardrobe_root)
-    return dict(version=release, asset_layout=profile["id"], python=platform.python_version(),
+    return dict(version=release, channel=channel, asset_layout=profile["id"], python=platform.python_version(),
                 packages={p: version(p) for p in ("PyInstaller", "PySide6-Essentials", "shiboken6", "lz4", "tzdata")},
                 sources=hashes(sources, root),
                 assets=asset_hashes, **extra)
@@ -59,10 +61,15 @@ if __name__ == "__main__":
     parser.add_argument("release")
     parser.add_argument("output", type=Path)
     parser.add_argument("--layout", choices=[profile["id"] for profile in ASSET_SPEC["profiles"]])
+    parser.add_argument("--channel", choices=("stable", "beta"), default="stable")
     parser.add_argument("--wardrobe-root", type=Path)
     args = parser.parse_args()
-    data = snapshot(args.assets, args.release, args.layout, wardrobe_root=args.wardrobe_root)
+    data = snapshot(args.assets, args.release, args.layout, wardrobe_root=args.wardrobe_root, channel=args.channel)
     target = args.output
-    if target.exists() and json.loads(target.read_text("utf8")) != data:
-        raise SystemExit("Build inputs changed during freeze")
+    if target.exists():
+        previous = json.loads(target.read_text("utf8"))
+        if isinstance(previous, dict):
+            previous.setdefault("channel", "stable")
+        if previous != data:
+            raise SystemExit("Build inputs changed during freeze")
     target.write_text(json.dumps(data, indent=2, sort_keys=True), "utf8")

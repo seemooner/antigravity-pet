@@ -88,16 +88,20 @@ class DiagnosticTests(PetFixture):
             for _ in range(45):
                 widget = self.app.focusWidget()
                 seen.add(widget)
-                if widget is last:
+                if widget is last or widget in (d.update_check_button, d.onboarding_button):
                     area = d.tabs.currentWidget().viewport()
-                    self.assertTrue(area.rect().contains(last.mapTo(area, last.rect().center())))
+                    self.assertTrue(area.rect().contains(widget.mapTo(area, widget.rect().center())))
                 if widget is save:
                     break
                 QTest.keyClick(widget, Qt.Key_Tab)
                 self.app.processEvents()
             self.assertIn(last, seen)
             self.assertIn(save, seen)
-        self.assertEqual(len(d.tabs.widget(2).findChildren(QFrame, "infoCard")), 4)
+        cards = d.tabs.widget(2).findChildren(QFrame, "infoCard")
+        self.assertEqual(len(cards), 5)
+        self.assertTrue(cards[-1].isAncestorOf(d.diagnostics_button))
+        self.assertIn(d.update_check_button, seen)
+        self.assertIn(d.onboarding_button, seen)
         self.assertIn(d.restore_backup_button, seen)
         self.assertIn(d.export_backup_button, seen)
         with patch.object(QApplication, "clipboard", side_effect=AssertionError):

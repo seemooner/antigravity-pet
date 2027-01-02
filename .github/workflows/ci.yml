@@ -1,0 +1,25 @@
+name: Windows offline tests
+on: [push, pull_request]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@42375524e23c412d93fb67b49955b499fce42603
+        with:
+          python-version: "3.13"
+      - name: Install dependencies
+        run: python -m pip install -r requirements-window.txt -r requirements-media.txt PyInstaller==6.22.3
+      - name: Run offline checks
+        shell: powershell
+        run: |
+          $python = (Get-Command python.exe).Source
+          & $python -B tools/ci_check.py
+          exit $LASTEXITCODE

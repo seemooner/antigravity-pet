@@ -1550,10 +1550,11 @@ def main():
     if args.diagnostics:
         journal.path = args.diagnostics
         journal.start()
-    app = instance = None
+    app = instance = prefs = None
     if not (args.self_test_report or args.startup_report or args.playback_report):
         app = QApplication(sys.argv[:1])
-        instance, exit_code = start_interactive_instance(Preferences(args.preferences).path)
+        prefs = Preferences(args.preferences)
+        instance, exit_code = start_interactive_instance(prefs.path)
         if exit_code is not None:
             return exit_code
     sidecar = args.pose_map or args.pack / "pose-transitions.json"
@@ -1577,8 +1578,12 @@ def main():
     app.setWindowIcon(tray_icon())
     app.commitDataRequest.connect(lambda manager: journal.emit("session_end_request"))
     app.aboutToQuit.connect(lambda: journal.emit("about_to_quit"))
+    from onboarding import sample_fresh_profile, try_show
+    if prefs is None:
+        prefs = Preferences(args.preferences)
+    fresh_profile = not (args.demo_quota or args.startup_report or args.playback_report) and sample_fresh_profile(prefs)
     widget = Pet(pack, args.trace, entries, live_quota=not (args.demo_quota or args.playback_report),
-                 history_path=args.quota_history, preferences=Preferences(args.preferences),
+                 history_path=args.quota_history, preferences=prefs,
                  allow_hotkeys=not (args.startup_report or args.playback_report
                                     or args.wardrobe_report or args.wardrobe_trial),
                  persist_position=not (args.startup_report or args.playback_report
@@ -1606,6 +1611,8 @@ def main():
         widget.setWindowFlag(Qt.WindowDoesNotAcceptFocus)
     app.setQuitOnLastWindowClosed(widget.controls.tray is None)
     widget.start_desktop()
+    if fresh_profile and widget.persist_position:
+        QTimer.singleShot(450, widget, lambda: try_show(widget.controls))
     if instance:
         def activate():
             widget.controls.find_pet()

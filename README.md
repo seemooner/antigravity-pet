@@ -4,6 +4,8 @@
 
 把猫娘拖到屏幕边缘，她会贴边停靠。右键打开星穹衣橱，可以在虹彩气球、黑钻 Carbon、紫电工坊、星穹礼服和晴空汽水之间切换。动画、换装和专注计时可离线使用。额度统计依赖本机 AG CLI，聊天需要单独配置服务。
 
+[更新记录](CHANGELOG.md) · [公测与反馈](docs/BETA-TESTING.md)
+
 ## 2.7 造型包拆分与选择
 
 只用星穹礼服可下载 `AntigravityPet-2.7.0-Core-Setup-x64.exe`。需要其他四套造型时，另取 `AntigravityPet-WardrobePack-v1.zip`，按[公测说明](docs/BETA-TESTING.md)分别核对 SHA-256。安装 Core 后右键选择「外观 → 星穹衣橱 → 导入造型包…」，直接选择 ZIP。也可选内置全部造型的 `AntigravityPet-2.7.0-Setup-x64.exe`。

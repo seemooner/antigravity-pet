@@ -363,6 +363,13 @@ class SettingsDialog(QDialog):
         layout.addWidget(self._migration_card(
             "本机数据备份与恢复", "包含偏好、陪伴、专注与手记。聊天、预设、额度组和登录启动项不随备份迁移。",
             self.export_backup_button, self.restore_backup_button))
+        self.update_check_button = QPushButton("检查更新…")
+        self.update_check_button.clicked.connect(self.show_updates)
+        self.onboarding_button = QPushButton("查看上手引导…")
+        self.onboarding_button.clicked.connect(self.show_guide)
+        layout.addWidget(self._migration_card(
+            "版本与上手引导", "手动查询官方发布，或重看菜单、贴边与造型说明。",
+            self.update_check_button, self.onboarding_button))
         self.diagnostics_button = QPushButton("查看诊断摘要…")
         self.diagnostics_button.clicked.connect(self.show_diagnostics)
         layout.addWidget(self._migration_card(
@@ -568,6 +575,16 @@ class SettingsDialog(QDialog):
             return
         self.controls.apply_options()
         self.accept()
+
+    def show_guide(self):
+        from onboarding import show_guide
+        show_guide(self.controls, self)
+
+    def show_updates(self):
+        from update_check import UpdateDialog
+        dialog = UpdateDialog(self)
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.open()
 
     def show_diagnostics(self):
         from diagnostics_report import DiagnosticsDialog
@@ -857,6 +874,7 @@ class DesktopControls:
         self.tray = None
         self.menu = None
         self._settings = None
+        self._onboarding_shown = False
         self._wardrobe_open = False
         self._cycling_costume = False
         self.hotkeys = None
@@ -1003,15 +1021,26 @@ class DesktopControls:
         finally:
             self._cycling_costume = False
 
-    def open_wardrobe(self):
-        if self._wardrobe_open or self.pet.closing or (self._settings and self._settings.isVisible()):
+    def _wardrobe_blocked(self, *, require_visible=False):
+        try:
+            fullscreen = bool(self._fullscreen_probe(int(self.pet.winId())))
+        except (OSError, RuntimeError):
+            fullscreen = True
+        return (self.pet.closing
+                or (self._settings is not None and self._settings.isVisible())
+                or QApplication.activeModalWidget() is not None
+                or self.fullscreen_controller.yielded or fullscreen
+                or (require_visible and (not self.pet.isVisible() or self.pet.isMinimized())))
+
+    def open_wardrobe(self, *, require_visible=False):
+        if self._wardrobe_open or self._wardrobe_blocked(require_visible=require_visible):
             return
         self._wardrobe_open = True
-        QTimer.singleShot(0, self._show_wardrobe)
+        QTimer.singleShot(0, self.pet, lambda: self._show_wardrobe(require_visible=require_visible))
 
-    def _show_wardrobe(self):
+    def _show_wardrobe(self, *, require_visible=False):
         try:
-            if self.pet.closing:
+            if self._wardrobe_blocked(require_visible=require_visible):
                 return
             from wardrobe import Wardrobe
             dialog = Wardrobe(self.pet)

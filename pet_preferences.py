@@ -134,6 +134,20 @@ class Preferences:
         self.focus_goal = minutes
         return True
 
+    @property
+    def onboarding_seen(self):
+        try:
+            value = self.store.value("onboarding/seen", False)
+            return self.store.status() != QSettings.NoError or str(value).lower() not in ("false", "0")
+        except (OSError, RuntimeError, ValueError, TypeError):
+            return True
+
+    def mark_onboarding_seen(self):
+        try:
+            return self._save_key("onboarding/seen", True)
+        except (OSError, RuntimeError, ValueError):
+            return False
+
     def _save_key(self, key, value):
         # A fresh handle avoids carrying a sticky AccessError into the next attempt.
         store = QSettings(str(self.path), QSettings.IniFormat)

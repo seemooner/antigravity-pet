@@ -1,0 +1,16 @@
+name: 功能建议
+description: 描述使用场景和希望改善的体验
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 在什么场景下遇到了什么困难？
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 希望桌宠如何响应？
+      description: 请勿填写个人信息、服务凭证或聊天原文。
+    validations:
+      required: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 公测与反馈说明
+    url: https://github.com/seemooner/antigravity-pet/blob/main/docs/BETA-TESTING.md
+    about: 查看校验、安装与反馈步骤。
+  - name: 角色素材与权利人联系
+    url: https://github.com/seemooner/antigravity-pet/blob/main/packaging/CHARACTER.md
+    about: 权利人可直接新建空白 Issue 提交下架请求。

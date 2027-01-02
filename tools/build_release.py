@@ -79,6 +79,7 @@ def main():
     parser.add_argument("--iscc")
     parser.add_argument("--mode", choices=("split", "full"), default="split")
     parser.add_argument("--release")
+    parser.add_argument("--channel", choices=("stable", "beta"), default="stable")
     parser.add_argument("--out-dir", type=Path)
     args = parser.parse_args()
     iscc = resolve_iscc(args.iscc)
@@ -127,7 +128,7 @@ def main():
             archive = build_wardrobe_pack.build(compact, out)
         collect_runtime_notices.main(app/"notices")
         shutil.copyfile("packaging/ORIGINAL-LICENSE.txt",app/"notices/ORIGINAL-LICENSE.txt")
-        (app/"build.json").write_text(json.dumps(build_manifest.snapshot(assets, VERSION, layout, wardrobe_root=compact),indent=2,sort_keys=True),encoding="utf8")
+        (app/"build.json").write_text(json.dumps(build_manifest.snapshot(assets, VERSION, layout, wardrobe_root=compact, channel=args.channel),indent=2,sort_keys=True),encoding="utf8")
         run(app/"AntigravityPet.exe","--self-test-report",out/"self.json")
         report=json.loads((out/"self.json").read_text())
         expected=dict(version=VERSION,status="ok",tracks=profile["tracks"],frames=profile["frames"],
